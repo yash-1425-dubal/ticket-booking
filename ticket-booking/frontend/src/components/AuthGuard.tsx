@@ -4,7 +4,19 @@ import { useEffect } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 
-const PUBLIC_PATHS = ['/login', '/register'];
+const PUBLIC_PATH_PREFIXES = [
+  '/login',
+  '/register',
+  '/forgot-password',
+  '/reset-password/',
+  '/verify-email',
+];
+
+function isPublicPath(pathname: string) {
+  return PUBLIC_PATH_PREFIXES.some((path) =>
+    path.endsWith('/') ? pathname.startsWith(path) : pathname === path
+  );
+}
 
 export default function AuthGuard({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -13,10 +25,10 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (loading) return;
-    if (!user && !PUBLIC_PATHS.includes(pathname)) {
+    if (!user && !isPublicPath(pathname)) {
       router.replace(`/login?redirect=${encodeURIComponent(pathname)}`);
     }
-    if (user && PUBLIC_PATHS.includes(pathname)) {
+    if (user && isPublicPath(pathname) && !pathname.startsWith('/reset-password/') && pathname !== '/verify-email') {
       router.replace('/movies');
     }
   }, [user, loading, pathname, router]);
@@ -32,7 +44,7 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (!user && !PUBLIC_PATHS.includes(pathname)) {
+  if (!user && !isPublicPath(pathname)) {
     return (
       <div className="flex items-center justify-center min-h-screen">
         <div className="text-center">

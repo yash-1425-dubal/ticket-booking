@@ -1,4 +1,5 @@
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
+const REQUEST_TIMEOUT_MS = 15_000;
 
 interface RequestOptions {
   method?: string;
@@ -42,6 +43,7 @@ class ApiClient {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ refreshToken }),
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
         const data = await response.json();
         if (data.success && data.data.accessToken) {
@@ -73,26 +75,46 @@ class ApiClient {
       headers['Idempotency-Key'] = options.idempotencyKey;
     }
 
-    let response = await fetch(`${API_URL}${endpoint}`, {
-      method: options.method || 'GET',
-      headers,
-      body: options.body ? JSON.stringify(options.body) : undefined,
-    });
+    let response: Response;
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+      response = await fetch(`${API_URL}${endpoint}`, {
+        method: options.method || 'GET',
+        headers,
+        body: options.body ? JSON.stringify(options.body) : undefined,
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timeout));
+    } catch {
+      throw new Error('The booking server did not respond. Please check your connection and try again.');
+    }
 
     // Auto-refresh on 401
     if (response.status === 401 && endpoint !== '/auth/refresh' && endpoint !== '/auth/login') {
       const newToken = await this.refreshAccessToken();
       if (newToken) {
         headers['Authorization'] = `Bearer ${newToken}`;
-        response = await fetch(`${API_URL}${endpoint}`, {
-          method: options.method || 'GET',
-          headers,
-          body: options.body ? JSON.stringify(options.body) : undefined,
-        });
+        try {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+          response = await fetch(`${API_URL}${endpoint}`, {
+            method: options.method || 'GET',
+            headers,
+            body: options.body ? JSON.stringify(options.body) : undefined,
+            signal: controller.signal,
+          }).finally(() => clearTimeout(timeout));
+        } catch {
+          throw new Error('Cannot reach the booking server. Please check your connection and try again.');
+        }
       }
     }
 
-    const data = await response.json();
+    let data: any;
+    try {
+      data = await response.json();
+    } catch {
+      throw new Error(response.ok ? 'The server returned an invalid response.' : 'Request failed');
+    }
 
     if (!response.ok) {
       throw new Error(data.message || 'Request failed');
