@@ -13,6 +13,8 @@ const PUBLIC_EXACT_PATHS = new Set([
   '/verify-email',
 ]);
 
+const AUTH_ENTRY_PATHS = new Set(['/login', '/register']);
+
 function isPublicPath(pathname: string) {
   return PUBLIC_EXACT_PATHS.has(pathname)
     || pathname.startsWith('/reset-password/')
@@ -32,7 +34,7 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
       const currentPath = `${pathname}${window.location.search}`;
       router.replace(`/login?redirect=${encodeURIComponent(currentPath)}`);
     }
-    if (user && isPublicPath(pathname) && !pathname.startsWith('/reset-password/') && pathname !== '/verify-email') {
+    if (user && AUTH_ENTRY_PATHS.has(pathname)) {
       router.replace('/movies');
     }
   }, [user, loading, pathname, router]);
