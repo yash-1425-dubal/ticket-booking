@@ -87,7 +87,7 @@ export default function ScraperMovieDetailPage() {
   const city = searchParams.get('city') || '';
   const urlMode = searchParams.get('mode') || '';
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
 
   const [movie, setMovie] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -126,37 +126,52 @@ export default function ScraperMovieDetailPage() {
     fetchMovieDetails();
   }, [eventCode, city]);
 
+  const loadCachedListingMovie = () => {
+    try {
+      const cached = sessionStorage.getItem(`event:${eventCode}`);
+      if (!cached) return false;
+      const parsed = JSON.parse(cached);
+      if (!parsed || (!parsed.title && !parsed.event_name)) return false;
+      setMovie(parsed);
+      setError('');
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const fetchMovieDetails = async () => {
     setLoading(true);
+    setError('');
     try {
       const res = await api.get<{ success: boolean; data: any }>(
-        `/scraper/movie-details?city=${encodeURIComponent(city)}&event_code=${eventCode}`
+        `/scraper/movie-details?city=${encodeURIComponent(city)}&event_code=${encodeURIComponent(String(eventCode))}`
       );
       const data = res.data?.data || res.data;
-      if (data && data.status === 'error') {
-        // Try sessionStorage fallback from listing page
-        const cached = typeof window !== 'undefined' ? sessionStorage.getItem(`event:${eventCode}`) : null;
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (parsed.title || parsed.event_name) {
-            setMovie(parsed);
-            setLoading(false);
-            return;
-          }
+      if (data?.status === 'error' || data?.success === false) {
+        if (!loadCachedListingMovie()) {
+          setError(data?.message || 'Movie or event details are temporarily unavailable. Please try again later.');
+          setMovie(null);
         }
-        // No usable fallback — skip import, show error
-        setError('Event details unavailable. Please go back and try again.');
-        setMovie(null);
-        setLoading(false);
+        return;
+      }
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        if (!loadCachedListingMovie()) {
+          setError('Movie or event details are unavailable. Please try again later.');
+          setMovie(null);
+        }
         return;
       }
       setMovie(data);
-      if (data.event_dimension) {
-        const dims = data.event_dimension.split(',').map((d: string) => d.trim());
-        if (dims.length > 0) setSelectedDimension(dims[0]);
-      }
+      const dims = typeof data.event_dimension === 'string'
+        ? data.event_dimension.split(',').map((d: string) => d.trim()).filter(Boolean)
+        : Array.isArray(data.event_dimension) ? data.event_dimension : [];
+      setSelectedDimension(dims[0] || '2D');
     } catch (err: any) {
-      setError(err.message || 'Failed to load movie details');
+      if (!loadCachedListingMovie()) {
+        setError(err.message || 'Failed to load movie details');
+        setMovie(null);
+      }
     } finally {
       setLoading(false);
     }
@@ -301,7 +316,8 @@ export default function ScraperMovieDetailPage() {
 
   const handleBookNow = async () => {
     if (!user) {
-      router.push(`/login?redirect=/movies/scraper/${eventCode}?city=${encodeURIComponent(city)}`);
+      const redirect = `/movies/scraper/${encodeURIComponent(String(eventCode))}?city=${encodeURIComponent(city)}${urlMode === 'seats' ? '&mode=seats' : ''}`;
+      router.push(`/login?redirect=${encodeURIComponent(redirect)}`);
       return;
     }
     if (!movie) return;
@@ -334,19 +350,21 @@ export default function ScraperMovieDetailPage() {
       setError(err.message || 'Failed to set up booking');
     } finally {
       setImporting(false);
+      autoImporting.current = false;
     }
   };
 
   // Auto-import when mode=seats (for events) — trigger after movie loads
   useEffect(() => {
-    if (urlMode !== 'seats' || !movie || loading || autoImporting.current || eventId) return;
+    if (urlMode !== 'seats' || authLoading || !movie || loading || autoImporting.current || eventId) return;
     autoImporting.current = true;
     if (!user) {
-      router.push(`/login?redirect=/movies/scraper/${eventCode}?city=${encodeURIComponent(city)}&mode=seats`);
+      const redirect = `/movies/scraper/${encodeURIComponent(String(eventCode))}?city=${encodeURIComponent(city)}&mode=seats`;
+      router.push(`/login?redirect=${encodeURIComponent(redirect)}`);
       return;
     }
     handleBookNow();
-  }, [urlMode, movie, loading, user, eventId]);
+  }, [urlMode, authLoading, movie, loading, user, eventId]);
 
   const handleHoldSeats = async () => {
     if (selectedSeats.length === 0 || !eventId) return;
@@ -463,9 +481,13 @@ export default function ScraperMovieDetailPage() {
   const status = filmStatus();
   const title = movie?.event_name || movie?.title || '';
   const posterUrl = movie?.banner_image_url || movie?.poster_url || '';
-  const dimensions: string[] = movie?.event_dimension ? movie.event_dimension.split(',').map((d: string) => d.trim()) : [];
-  const languages: string[] = movie?.event_language || [];
-  const genres: string[] = movie?.event_genre ? movie.event_genre.split('|') : [];
+  const dimensions: string[] = typeof movie?.event_dimension === 'string'
+    ? movie.event_dimension.split(',').map((d: string) => d.trim()).filter(Boolean)
+    : Array.isArray(movie?.event_dimension) ? movie.event_dimension : [];
+  const languages: string[] = Array.isArray(movie?.event_language)
+    ? movie.event_language
+    : typeof movie?.event_language === 'string' ? movie.event_language.split(/[|,]/).map((value: string) => value.trim()).filter(Boolean) : [];
+  const genres: string[] = typeof movie?.event_genre === 'string' ? movie.event_genre.split('|') : [];
   const rating = movie?.aggregated_rating;
   const multiplier = getPriceMultiplier();
 
@@ -683,10 +705,19 @@ export default function ScraperMovieDetailPage() {
               )}
             </div>
           ) : mode !== 'seats' ? (
-            /* Loading state for events with mode=seats — hide format panel, show spinner */
+            /* Events with mode=seats import before enabling the seat map. */
             <div className="card sticky top-8">
-              <h2 className="font-semibold text-lg mb-4">Loading seats...</h2>
-              <p className="text-sm text-gray-600">Setting up event booking. Please wait a moment.</p>
+              <h2 className="font-semibold text-lg mb-4">{importing ? 'Loading seats...' : 'Event booking setup'}</h2>
+              {error ? (
+                <>
+                  <p className="text-sm text-red-600 mb-4">{error}</p>
+                  <button onClick={handleBookNow} disabled={importing} className="btn-primary w-full">
+                    Try again
+                  </button>
+                </>
+              ) : (
+                <p className="text-sm text-gray-600">Setting up event booking. Please wait a moment.</p>
+              )}
             </div>
           ) : (
             /* Full booking panel (active booking mode) */

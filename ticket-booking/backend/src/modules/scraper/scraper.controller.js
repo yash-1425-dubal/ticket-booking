@@ -4,14 +4,11 @@ const ApiError = require('../../utils/ApiError');
 const asyncHandler = require('../../utils/asyncHandler');
 
 function normalizeScraperResponse(raw) {
-  if (Array.isArray(raw)) return raw;
-  if (raw?.data?.movies && Array.isArray(raw.data.movies)) return raw.data.movies;
-  if (raw?.data?.items && Array.isArray(raw.data.items)) return raw.data.items;
-  if (raw?.data && Array.isArray(raw.data)) return raw.data;
-  if (raw?.results && Array.isArray(raw.results)) return raw.results;
-  if (raw?.items && Array.isArray(raw.items)) return raw.items;
-  if (raw?.movies && Array.isArray(raw.movies)) return raw.movies;
-  return [];
+  if (scraperService.isProviderError(raw)) {
+    const payload = raw?.data && !Array.isArray(raw.data) ? raw.data : raw;
+    throw ApiError.badGateway(payload?.message || 'Movie and event listings are temporarily unavailable.');
+  }
+  return scraperService.extractScraperItems(raw);
 }
 
 const getNowShowingMovies = asyncHandler(async (req, res) => {

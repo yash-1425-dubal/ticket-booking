@@ -31,6 +31,10 @@ class ApiError extends Error {
     return new ApiError(429, message);
   }
 
+  static badGateway(message = 'Upstream service unavailable') {
+    return new ApiError(502, message);
+  }
+
   static internal(message = 'Internal server error') {
     return new ApiError(500, message);
   }

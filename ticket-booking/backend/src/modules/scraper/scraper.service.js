@@ -1,10 +1,70 @@
 const env = require('../../config/env');
 const prisma = require('../../config/prisma');
 const { getConfig } = require('../../config/systemConfig');
+const ApiError = require('../../utils/ApiError');
 
 const PARSE_BASE_URL = env.PARSE_BASE_URL;
 const TIMEOUT_MS = 60000;
 const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes in DB
+
+function isProviderError(response) {
+  const payload = response?.data && !Array.isArray(response.data) ? response.data : response;
+  return !payload || payload.status === 'error' || payload.success === false;
+}
+
+function extractScraperItems(response) {
+  if (Array.isArray(response)) return response;
+  if (Array.isArray(response?.data)) return response.data;
+
+  const payload = response?.data && typeof response.data === 'object'
+    ? response.data
+    : response;
+
+  for (const key of ['movies', 'events', 'items', 'results']) {
+    if (Array.isArray(payload?.[key])) return payload[key];
+  }
+
+  return [];
+}
+
+async function findCachedListingItem(city, eventCode) {
+  const slug = city.toLowerCase();
+  const normalizedCode = String(eventCode).toLowerCase();
+
+  for (const type of ['movies', 'events']) {
+    const row = await prisma.scraperCache.findUnique({
+      where: { city_type: { city: slug, type } },
+    });
+    if (!row) continue;
+
+    if (type === 'events' && row.expiresAt && Date.now() > new Date(row.expiresAt).getTime()) {
+      await prisma.scraperCache.delete({ where: { id: row.id } });
+      continue;
+    }
+
+    if (isProviderError(row.data)) {
+      await prisma.scraperCache.delete({ where: { id: row.id } });
+      continue;
+    }
+
+    const item = extractScraperItems(row.data).find((candidate) =>
+      String(candidate?.event_code || candidate?.eventCode || '').toLowerCase() === normalizedCode
+    );
+    if (item) return item;
+  }
+
+  return null;
+}
+
+async function useCachedListingOrThrow(city, eventCode, reason) {
+  const item = await findCachedListingItem(city, eventCode);
+  if (item) {
+    console.warn(`[Scraper] Details unavailable for ${city}/${eventCode}; using cached listing data (${reason})`);
+    return item;
+  }
+
+  throw ApiError.badGateway('Movie or event details are temporarily unavailable. Please try again later.');
+}
 
 async function getApiKey() {
   return getConfig('PARSE_API_KEY');
@@ -16,6 +76,10 @@ async function getCached(type, city) {
     where: { city_type: { city: slug, type } },
   });
   if (!row) return null;
+  if (isProviderError(row.data)) {
+    await prisma.scraperCache.delete({ where: { id: row.id } });
+    return null;
+  }
   if (Date.now() > row.expiresAt.getTime()) {
     await prisma.scraperCache.delete({ where: { id: row.id } });
     return null;
@@ -40,7 +104,10 @@ async function getNowShowingMovies(city) {
   const existing = await prisma.scraperCache.findUnique({
     where: { city_type: { city: slug, type: 'movies' } },
   });
-  if (existing) return existing.data;
+  if (existing && !isProviderError(existing.data)) return existing.data;
+  if (existing) {
+    await prisma.scraperCache.delete({ where: { id: existing.id } });
+  }
 
   const url = `${PARSE_BASE_URL}/get_recommended_movies?city=${encodeURIComponent(slug)}&limit=10`;
   const controller = new AbortController();
@@ -59,6 +126,7 @@ async function getNowShowingMovies(city) {
       return { results: [], status: 'error', message: `API returned ${res.status}` };
     }
     const data = await res.json();
+    if (isProviderError(data)) return data;
     // Store permanently in DB
     await prisma.scraperCache.upsert({
       where: { city_type: { city: slug, type: 'movies' } },
@@ -97,6 +165,7 @@ async function getEventsList(city) {
       return { results: [], status: 'error', message: `API returned ${res.status}` };
     }
     const data = await res.json();
+    if (isProviderError(data)) return data;
     // Store in DB cache for all users
     await setCache('events', slug, data);
     return data;
@@ -113,13 +182,17 @@ async function getMovieDetails(city, eventCode) {
   const existing = await prisma.scraperCache.findUnique({
     where: { city_type: { city: slug, type: cacheType } },
   });
-  if (existing) return existing.data;
+  if (existing && !isProviderError(existing.data)) return existing.data;
+  if (existing) {
+    await prisma.scraperCache.delete({ where: { id: existing.id } });
+  }
 
   const url = `${PARSE_BASE_URL}/get_movie_details?city=${encodeURIComponent(slug)}&event_code=${encodeURIComponent(eventCode)}`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  let res;
   try {
-    const res = await fetch(url, {
+    res = await fetch(url, {
       method: 'GET',
       headers: {
         'X-API-Key': await getApiKey(),
@@ -127,21 +200,39 @@ async function getMovieDetails(city, eventCode) {
       },
       signal: controller.signal,
     });
-    if (!res.ok) {
-      console.warn(`[Scraper] getMovieDetails returned ${res.status} for ${slug}/${eventCode}`);
-      return { status: 'error', message: `API returned ${res.status}` };
-    }
-    const data = await res.json();
-    // Store permanently in DB — never expires, only updated on explicit refresh
-    await prisma.scraperCache.upsert({
-      where: { city_type: { city: slug, type: cacheType } },
-      create: { city: slug, type: cacheType, data, expiresAt: new Date('2099-12-31') },
-      update: { data, expiresAt: new Date('2099-12-31') },
-    });
-    return data;
+  } catch (error) {
+    console.warn(`[Scraper] getMovieDetails request failed for ${slug}/${eventCode}: ${error.message}`);
+    return useCachedListingOrThrow(slug, eventCode, 'provider request failed');
   } finally {
     clearTimeout(timeout);
   }
+
+  if (!res.ok) {
+    console.warn(`[Scraper] getMovieDetails returned ${res.status} for ${slug}/${eventCode}`);
+    return useCachedListingOrThrow(slug, eventCode, `HTTP ${res.status}`);
+  }
+
+  let data;
+  try {
+    data = await res.json();
+  } catch (error) {
+    console.warn(`[Scraper] getMovieDetails returned invalid JSON for ${slug}/${eventCode}: ${error.message}`);
+    return useCachedListingOrThrow(slug, eventCode, 'invalid provider response');
+  }
+
+  if (isProviderError(data)) {
+    const reason = data?.message || data?.data?.message || 'provider returned an error';
+    console.warn(`[Scraper] getMovieDetails returned an error for ${slug}/${eventCode}: ${reason}`);
+    return useCachedListingOrThrow(slug, eventCode, reason);
+  }
+
+  // Store successful details permanently; provider error responses are never cached.
+  await prisma.scraperCache.upsert({
+    where: { city_type: { city: slug, type: cacheType } },
+    create: { city: slug, type: cacheType, data, expiresAt: new Date('2099-12-31') },
+    update: { data, expiresAt: new Date('2099-12-31') },
+  });
+  return data;
 }
 
 async function refreshNowShowingMovies(city, eventCode) {
@@ -251,4 +342,12 @@ async function importScraperMovie(data, userId) {
   return { movieId: movie.id, eventId: event.id, venueId: venue.id };
 }
 
-module.exports = { getNowShowingMovies, getEventsList, getMovieDetails, importScraperMovie, refreshNowShowingMovies };
+module.exports = {
+  getNowShowingMovies,
+  getEventsList,
+  getMovieDetails,
+  importScraperMovie,
+  refreshNowShowingMovies,
+  isProviderError,
+  extractScraperItems,
+};

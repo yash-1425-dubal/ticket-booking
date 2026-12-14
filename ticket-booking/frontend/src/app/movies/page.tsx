@@ -127,12 +127,21 @@ export default function MoviesPage() {
         results.forEach((e: any) => { e._scraperSource = 'EVENTS'; });
       } else {
         // "All" — fetch both movies and events, merge into one list
-        const [moviesRes, eventsRes] = await Promise.all([
+        const [moviesResult, eventsResult] = await Promise.allSettled([
           api.get<{ success: boolean; data: any }>(`/scraper/movies?${params.toString()}`),
           api.get<{ success: boolean; data: any }>(`/scraper/events?${params.toString()}`),
         ]);
-        const movies = Array.isArray(moviesRes.data) ? moviesRes.data : moviesRes.data?.data || moviesRes.data?.results || [];
-        const events = Array.isArray(eventsRes.data) ? eventsRes.data : eventsRes.data?.data || eventsRes.data?.results || [];
+        const moviesRes = moviesResult.status === 'fulfilled' ? moviesResult.value : null;
+        const eventsRes = eventsResult.status === 'fulfilled' ? eventsResult.value : null;
+        const movies = Array.isArray(moviesRes?.data) ? moviesRes.data : moviesRes?.data?.data || moviesRes?.data?.results || [];
+        const events = Array.isArray(eventsRes?.data) ? eventsRes.data : eventsRes?.data?.data || eventsRes?.data?.results || [];
+        const failedSources = [
+          moviesResult.status === 'rejected' ? 'movies' : '',
+          eventsResult.status === 'rejected' ? 'events' : '',
+        ].filter(Boolean);
+        if (failedSources.length > 0) {
+          setError(`Could not load ${failedSources.join(' and ')} listings. Other available results are still shown.`);
+        }
         // Tag items so we know what category they belong to
         movies.forEach((m: any) => { if (!m.category) m.category = 'Movie'; m._scraperSource = 'MOVIES'; });
         events.forEach((e: any) => { if (!e.category) e.category = 'Event'; e._scraperSource = 'EVENTS'; });
