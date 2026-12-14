@@ -1,15 +1,25 @@
 const bookingService = require('./booking.service');
+const paymentService = require('../payments/payment.service');
 const asyncHandler = require('../../utils/asyncHandler');
 const { sendSuccess } = require('../../utils/response');
 
 const create = asyncHandler(async (req, res) => {
-  const booking = await bookingService.createBooking(
+  const order = await paymentService.createOrder(
+    req.params.eventId,
+    req.body.seatIds,
+    req.user.id
+  );
+  sendSuccess(res, 201, order, 'Razorpay test payment order created');
+});
+
+const verifyPayment = asyncHandler(async (req, res) => {
+  const result = await paymentService.verifyPayment(
     req.params.eventId,
     req.body.seatIds,
     req.user.id,
-    req.headers['idempotency-key'] || null
+    req.body
   );
-  sendSuccess(res, 201, booking, 'Booking confirmed');
+  sendSuccess(res, 200, result, 'Payment verified and booking confirmed');
 });
 
 const getAll = asyncHandler(async (req, res) => {
@@ -27,4 +37,4 @@ const cancel = asyncHandler(async (req, res) => {
   sendSuccess(res, 200, booking, 'Booking cancelled');
 });
 
-module.exports = { create, getAll, getById, cancel };
+module.exports = { create, verifyPayment, getAll, getById, cancel };

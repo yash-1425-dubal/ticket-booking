@@ -54,10 +54,11 @@ Base URL: `https://ticket-booking-ckvl.onrender.com/api`
 | `/events/:eventId/seats` | GET | Get seat map for event |
 | `/events/:eventId/seats/hold` | POST | Hold available seats |
 | `/events/:eventId/seats/release` | POST | Release held seats |
-| `/bookings/:eventId` | POST | Create booking (returns signed QR) |
+| `/bookings/:eventId` | POST | Create Razorpay sandbox payment order |
+| `/bookings/:eventId/verify-payment` | POST | Verify payment and confirm booking |
 | `/bookings` | GET | List user bookings |
 | `/bookings/:id` | GET | Get booking details |
-| `/bookings/:id/cancel` | POST | Cancel booking |
+| `/bookings/:id/cancel` | POST | Cancel booking and request refund when applicable |
 | `/waitlist/join` | POST | Join waitlist |
 | `/waitlist/my` | GET | Get user waitlists |
 | `/qr/:bookingId/verify?token=...` | GET | Verify QR ticket |

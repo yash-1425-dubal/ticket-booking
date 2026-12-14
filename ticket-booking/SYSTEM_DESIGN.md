@@ -19,3 +19,9 @@ BullMQ schedules offer expiry when available. The database cleanup is the fallba
 ## Tickets and email
 
 Confirmed bookings generate a QR image containing a booking URL and an HMAC-signed token. The same signed QR image is attached to the confirmation email. The ticket page verifies the token against the booking, rejects cancelled bookings, and records verification attempts. Email can use Resend, Brevo, SMTP, or a development Ethereal inbox; production delivery requires valid provider configuration. Email jobs use BullMQ when Redis is available and direct sending otherwise.
+
+## Razorpay sandbox checkout
+
+The browser requests a payment order for currently held seats. The backend computes the INR amount from database seat prices, creates the Razorpay order with the authenticated user/event/seat selection in its notes, and returns only the public test key ID. The checkout callback is verified using the Razorpay HMAC signature; the backend also fetches the order/payment and accepts only matching INR amounts with a captured payment. Only then does the booking transaction mark seats BOOKED and persist the provider IDs.
+
+Backend configuration accepts only `rzp_test_` key IDs. If a captured payment cannot be converted into a booking, the backend requests a refund; cancellation of a Razorpay booking also requests a refund. A pending refund is recorded separately from a processed refund. Sandbox credentials are required to exercise checkout; no live payment keys are accepted.

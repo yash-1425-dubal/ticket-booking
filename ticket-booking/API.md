@@ -63,10 +63,11 @@ The seat map and hold routes are nested under an event:
 | `GET /events/:eventId/seats` | Public | Read the seat grid and current statuses. |
 | `POST /events/:eventId/seats/hold` | Authenticated | Hold `seatIds` that are available. Maximum 10 seats; the configured server TTL applies. |
 | `POST /events/:eventId/seats/release` | Authenticated | Release seats held by the caller. |
-| `POST /bookings/:eventId` | Authenticated | Confirm a booking for held `seatIds`; send an `Idempotency-Key` header. |
+| `POST /bookings/:eventId` | Authenticated | Create a Razorpay test order for held `seatIds`; send an `Idempotency-Key` header. Returns `keyId`, `orderId`, `amount` (paise), and `currency`. |
+| `POST /bookings/:eventId/verify-payment` | Authenticated | Verify the Razorpay checkout signature and captured payment, then confirm the booking. Body includes `seatIds`, `razorpay_order_id`, `razorpay_payment_id`, and `razorpay_signature`. |
 | `GET /bookings` | Authenticated | List the caller's booking history. |
 | `GET /bookings/:id` | Authenticated | Read a booking owned by the caller. |
-| `POST /bookings/:id/cancel` | Authenticated | Cancel an eligible booking and release its seats. |
+| `POST /bookings/:id/cancel` | Authenticated | Cancel an eligible booking, request a Razorpay refund when applicable, and release its seats. |
 
 Hold body:
 
@@ -74,13 +75,13 @@ Hold body:
 { "seatIds": ["seat-uuid-1", "seat-uuid-2"] }
 ```
 
-Booking body:
+Payment-order body:
 
 ```json
-{ "seatIds": ["seat-uuid-1", "seat-uuid-2"], "couponCode": "optional" }
+{ "seatIds": ["seat-uuid-1", "seat-uuid-2"] }
 ```
 
-The server validates ownership and expiry, conditionally changes seat state in a transaction, and returns booking data with a signed QR image/token.
+The backend derives the amount from held seats, verifies the provider signature and captured status, then conditionally changes seat state in a transaction. Live Razorpay keys are rejected; checkout is sandbox-only.
 
 ## Waitlist and tickets
 

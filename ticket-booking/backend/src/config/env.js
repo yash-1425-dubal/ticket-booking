@@ -21,6 +21,8 @@ const env = {
   RESEND_API_KEY: process.env.RESEND_API_KEY || '',
   RESEND_FROM_EMAIL: process.env.RESEND_FROM_EMAIL || '',
   BREVO_API_KEY: process.env.BREVO_API_KEY || '',
+  RAZORPAY_KEY_ID: process.env.RAZORPAY_KEY_ID || '',
+  RAZORPAY_KEY_SECRET: process.env.RAZORPAY_KEY_SECRET || '',
   PARSE_API_KEY: process.env.PARSE_API_KEY || '',
   PARSE_BASE_URL: process.env.PARSE_BASE_URL || '',
 };
@@ -32,6 +34,15 @@ function validateStartupEnv(values = process.env) {
   }
   if (values.DATABASE_URL && !/^postgres(?:ql)?:\/\//i.test(values.DATABASE_URL.trim())) {
     throw new Error('DATABASE_URL must be a PostgreSQL connection URL');
+  }
+
+  const hasRazorpayKeyId = Boolean(values.RAZORPAY_KEY_ID && values.RAZORPAY_KEY_ID.trim());
+  const hasRazorpaySecret = Boolean(values.RAZORPAY_KEY_SECRET && values.RAZORPAY_KEY_SECRET.trim());
+  if (hasRazorpayKeyId !== hasRazorpaySecret) {
+    throw new Error('RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET must be configured together');
+  }
+  if (hasRazorpayKeyId && !/^rzp_test_/i.test(values.RAZORPAY_KEY_ID.trim())) {
+    throw new Error('Only Razorpay test keys are permitted; RAZORPAY_KEY_ID must start with rzp_test_');
   }
 
   if (values.NODE_ENV === 'production') {

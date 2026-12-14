@@ -4,6 +4,7 @@ const env = require('../../config/env');
 const ApiError = require('../../utils/ApiError');
 const { acquireLock, releaseLock } = require('../../utils/redisLock');
 const { generateQrImage } = require('../qr/qr.service');
+const razorpay = require('../payments/razorpay.gateway');
 
 // 3-tier email sender: Resend API → SMTP → Ethereal fallback
 async function sendEmail({ to, subject, html, attachments }) {
@@ -78,7 +79,10 @@ async function sendEmail({ to, subject, html, attachments }) {
   console.log(`Email sent via Ethereal: ${info.messageId} — View at ${nodemailer.getTestMessageUrl(info)}`);
 }
 
-async function createBooking(eventId, seatIds, userId, idempotencyKey) {
+async function createBooking(eventId, seatIds, userId, idempotencyKey, paymentDetails) {
+  if (!paymentDetails?.orderId || !paymentDetails?.paymentId) {
+    throw ApiError.badRequest('A verified Razorpay payment is required');
+  }
   if (!seatIds || seatIds.length === 0) {
     throw ApiError.badRequest('No seats specified');
   }
@@ -167,8 +171,10 @@ async function createBooking(eventId, seatIds, userId, idempotencyKey) {
           payment: {
             create: {
               amount: totalAmount,
-              method: 'CARD',
+              method: 'RAZORPAY',
               status: 'PAID',
+              providerOrderId: paymentDetails.orderId,
+              providerPaymentId: paymentDetails.paymentId,
             },
           },
         },
@@ -392,6 +398,7 @@ async function cancelBooking(bookingId, userId, reason) {
         bookingSeats: {
           include: { seat: { select: { seatNumber: true, category: true } } },
         },
+        payment: true,
         event: {
           include: {
             movie: { select: { id: true, title: true, venue: { select: { name: true } } } },
@@ -408,6 +415,18 @@ async function cancelBooking(bookingId, userId, reason) {
       throw ApiError.badRequest('Booking cannot be cancelled');
     }
 
+    let refund = null;
+    if (booking.payment?.method === 'RAZORPAY' && booking.payment.status === 'PAID') {
+      if (!booking.payment.providerPaymentId) {
+        throw ApiError.serviceUnavailable('The payment reference is missing; contact support to process this refund');
+      }
+      refund = await razorpay.refundPayment(
+        booking.payment.providerPaymentId,
+        Math.round(Number(booking.payment.amount) * 100),
+        booking.id
+      );
+    }
+
     cancelledBooking = await prisma.$transaction(async (tx) => {
       // Update booking status
       const updated = await tx.booking.updateMany({
@@ -415,6 +434,16 @@ async function cancelBooking(bookingId, userId, reason) {
         data: { status: 'CANCELLED' },
       });
       if (updated.count !== 1) throw ApiError.conflict('Booking changed before cancellation completed');
+
+      if (booking.payment) {
+        await tx.payment.updateMany({
+          where: { bookingId, status: 'PAID' },
+          data: {
+            status: refund && refund.status !== 'processed' ? 'REFUND_PENDING' : 'REFUNDED',
+            providerRefundId: refund?.id || null,
+          },
+        });
+      }
 
       // Release seats back to available
       for (const bs of booking.bookingSeats) {

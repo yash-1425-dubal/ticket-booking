@@ -100,6 +100,8 @@ Navigate to [http://localhost:3000](http://localhost:3000).
 | `SMTP_USER` | (empty) | SMTP username |
 | `SMTP_PASS` | (empty) | SMTP password or app password |
 | `EMAIL_FROM` | `noreply@ticketbooking.com` | From address for emails |
+| `RAZORPAY_KEY_ID` | (empty) | Razorpay test key ID; must start with `rzp_test_` |
+| `RAZORPAY_KEY_SECRET` | (empty) | Razorpay test secret; backend only |
 | `BULLMQ_JOB_ATTEMPTS` | `3` | Max retry attempts for failed jobs |
 | `BULLMQ_BACKOFF_DELAY_MS` | `5000` | Delay between job retries |
 | `SEAT_HOLD_TTL_MINUTES` | `10` | Duration seats stay on hold |
@@ -121,6 +123,8 @@ These are set in `frontend/.env.local` (create if needed):
 NEXT_PUBLIC_API_URL=http://localhost:4000/api
 NEXT_PUBLIC_WS_URL=http://localhost:4000
 ```
+
+Razorpay checkout remains disabled until both sandbox credentials are set on the backend. Live keys are rejected by startup validation; the checkout is configured not to make real charges.
 
 ---
 

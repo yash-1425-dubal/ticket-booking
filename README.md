@@ -8,7 +8,7 @@ A full-stack booking platform for movie screenings and events. Customers can vie
 - **Backend:** [ticket-booking-ckvl.onrender.com](https://ticket-booking-ckvl.onrender.com)
 - **Backend health:** [API health check](https://ticket-booking-ckvl.onrender.com/api/health)
 
-The site creates internal booking and payment records. It does **not** connect to a real payment processor or BookMyShow seat inventory. Email delivery requires a configured email provider.
+The checkout uses Razorpay **test mode only**: live keys are rejected and no real charges are made. Configure `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` with Razorpay test credentials to run checkout. The app does not connect to BookMyShow seat inventory. Email delivery requires a configured email provider.
 
 ## Features
 

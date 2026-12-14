@@ -8,6 +8,7 @@ import SeatMap from '@/components/SeatMap';
 import Link from 'next/link';
 import { io } from 'socket.io-client';
 import { SOCKET_URL } from '@/lib/socket-url';
+import { payWithRazorpay } from '@/lib/razorpay-checkout';
 
 interface Seat {
   id: string;
@@ -297,13 +298,8 @@ export default function BookingPage() {
     setBooking(true);
     setError('');
     try {
-      const idempotencyKey = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
-      const res = await api.post<{ success: boolean; data: { booking: any; qrImage?: string } }>(
-        `/bookings/${eventId}`,
-        { seatIds: heldSeats },
-        idempotencyKey
-      );
-      setSuccessBooking({ booking: res.data.booking, qrImage: res.data.qrImage, totalAmount: res.data.booking.totalAmount });
+      const result = await payWithRazorpay(eventId, heldSeats);
+      setSuccessBooking(result);
       // Update seatMap locally to show BOOKED immediately
       setSeatMap((prev) => {
         if (!prev) return prev;
@@ -454,9 +450,10 @@ export default function BookingPage() {
               ) : heldSeats.length > 0 ? (
                 <>
                   <button onClick={handleBook} disabled={booking} className="btn-primary w-full">
-                    {booking ? 'Booking...' : `Confirm Booking - ₹${totalPrice.toLocaleString('en-IN')}`}
+                    {booking ? 'Processing payment...' : `Pay & Confirm - ₹${totalPrice.toLocaleString('en-IN')}`}
                   </button>
-                  <button onClick={handleReleaseSeats} className="btn-outline w-full">Release Seats</button>
+                  <p className="text-xs text-gray-500 text-center">Razorpay test checkout only. No real charges.</p>
+                  <button onClick={handleReleaseSeats} disabled={booking} className="btn-outline w-full">Release Seats</button>
                 </>
               ) : (
                 <>

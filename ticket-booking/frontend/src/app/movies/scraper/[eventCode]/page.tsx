@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import SeatMap from '@/components/SeatMap';
 import { useSocket } from '@/lib/useSocket';
+import { payWithRazorpay } from '@/lib/razorpay-checkout';
 
 interface CastCrew {
   name: string;
@@ -415,13 +416,8 @@ export default function ScraperMovieDetailPage() {
     setBooking(true);
     setError('');
     try {
-      const idempotencyKey = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
-      const res = await api.post<{ success: boolean; data: any }>(
-        `/bookings/${eventId}`,
-        { seatIds: heldSeats },
-        idempotencyKey
-      );
-      setBookSuccess(res.data);
+      const result = await payWithRazorpay(eventId, heldSeats);
+      setBookSuccess(result);
       // Update seatMap locally to show BOOKED
       setSeatMap((prev) => {
         if (!prev) return prev;
@@ -436,11 +432,7 @@ export default function ScraperMovieDetailPage() {
           ),
         };
       });
-      // Load QR
-      try {
-        const qrRes = await api.get<{ success: boolean; data: { qrImage: string } }>(`/qr/${res.data.id}/qr`);
-        setQrImage(qrRes.data.qrImage);
-      } catch {}
+      setQrImage(result.qrImage || null);
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -493,12 +485,7 @@ export default function ScraperMovieDetailPage() {
 
   // Determine which seats to show in the seat map
   const activeRows = mode === 'seats' && seatMap
-    ? seatMap.rows.map(row =>
-        row.map(seat => ({
-          ...seat,
-          price: getSeatPrice(seat.category),
-        }))
-      )
+    ? seatMap.rows
     : mockSeats.map(row =>
         row.map(seat => ({
           ...seat,
@@ -510,7 +497,7 @@ export default function ScraperMovieDetailPage() {
     ? seatMap.rows.flat().filter((s) => selectedSeats.includes(s.id))
     : mockSeats.flat().filter((s) => selectedSeats.includes(s.id));
 
-  const totalPrice = activeSelectedSeats.reduce((sum, s) => sum + getSeatPrice(s.category), 0);
+  const totalPrice = activeSelectedSeats.reduce((sum, seat) => sum + Number(seat.price), 0);
 
   if (loading) return <div className="max-w-6xl mx-auto px-4 py-8"><p className="text-gray-500">Loading movie details...</p></div>;
   if (error && !movie) return (
@@ -522,12 +509,13 @@ export default function ScraperMovieDetailPage() {
 
   // Booking success view with QR
   if (bookSuccess) {
+    const confirmedBooking = bookSuccess.booking || bookSuccess;
     return (
       <div className="max-w-4xl mx-auto px-4 py-8 text-center">
         <div className="card max-w-md mx-auto">
           <div className="text-5xl mb-4">✓</div>
           <h1 className="text-2xl font-bold mb-2">Booking Confirmed!</h1>
-          <p className="text-gray-600 mb-4">Your booking has been confirmed. Total: ₹{Number(bookSuccess.totalAmount).toLocaleString('en-IN')}</p>
+          <p className="text-gray-600 mb-4">Your booking has been confirmed. Total: ₹{Number(bookSuccess.totalAmount || confirmedBooking.totalAmount).toLocaleString('en-IN')}</p>
           {qrImage && (
             <div className="bg-white p-4 rounded-lg border mb-4 inline-block">
               <img src={qrImage} alt="QR Ticket" className="w-48 h-48 mx-auto" />
@@ -536,7 +524,7 @@ export default function ScraperMovieDetailPage() {
           )}
           <p className="text-sm text-gray-500 mb-4">A confirmation email has been sent to your email address.</p>
           <div className="flex gap-2 justify-center">
-            <Link href={`/bookings/${bookSuccess.id}`} className="btn-primary">View Booking Details</Link>
+            <Link href={`/bookings/${confirmedBooking.id}`} className="btn-primary">View Booking Details</Link>
             <Link href="/movies" className="btn-outline">Browse More</Link>
           </div>
         </div>
@@ -759,9 +747,10 @@ export default function ScraperMovieDetailPage() {
                 {heldSeats.length > 0 ? (
                   <>
                     <button onClick={handleConfirmBooking} disabled={booking} className="btn-primary w-full">
-                      {booking ? 'Booking...' : `Confirm Booking - ₹${totalPrice.toLocaleString('en-IN')}`}
+                      {booking ? 'Processing payment...' : `Pay & Confirm - ₹${totalPrice.toLocaleString('en-IN')}`}
                     </button>
-                    <button onClick={handleReleaseSeats} className="btn-outline w-full">Release Seats</button>
+                    <p className="text-xs text-gray-500 text-center">Razorpay test checkout only. No real charges.</p>
+                    <button onClick={handleReleaseSeats} disabled={booking} className="btn-outline w-full">Release Seats</button>
                   </>
                 ) : (
                   <>

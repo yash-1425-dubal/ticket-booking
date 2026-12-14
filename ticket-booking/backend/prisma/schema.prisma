@@ -215,12 +215,15 @@ model BookingSeat {
 }
 
 model Payment {
-  id        String   @id @default(uuid())
-  bookingId String   @unique
-  amount    Decimal  @db.Decimal(10, 2)
-  method    String   @default("CARD")
-  status    String   @default("PAID")
-  paidAt    DateTime @default(now())
+  id                String   @id @default(uuid())
+  bookingId         String   @unique
+  amount            Decimal  @db.Decimal(10, 2)
+  method            String   @default("CARD")
+  status            String   @default("PAID")
+  providerOrderId   String?  @unique
+  providerPaymentId String?  @unique
+  providerRefundId  String?  @unique
+  paidAt            DateTime @default(now())
 
   booking Booking @relation(fields: [bookingId], references: [id])
 }

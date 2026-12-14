@@ -21,6 +21,7 @@ A full-stack ticket booking platform with real-time seat selection, waitlist man
 | Background Jobs | BullMQ (email, waitlist expiry, seat cleanup) |
 | Real-time | Socket.IO (seat updates, notifications) |
 | Authentication | JWT (access + refresh token rotation) |
+| Payments | Razorpay Checkout, restricted to test keys |
 | Validation | Zod 4 |
 | Testing | Jest + Supertest |
 
@@ -55,6 +56,13 @@ A full-stack ticket booking platform with real-time seat selection, waitlist man
 - Each offer stores its seat ID and its own expiry (default 15 minutes), separate from the ordinary seat-hold TTL.
 - Promoted customers can recover their active offer from `/waitlist/my`, including after opening the link from email.
 - Cascading promotion: expiry marks the current entry and attempts to offer the seat to the next waiting user.
+
+### Payment processing
+- Checkout orders are created server-side in INR from the customer's active seat holds.
+- The backend verifies Razorpay's HMAC signature and confirms the provider reports a captured payment before booking seats.
+- Live Razorpay keys are rejected; only `rzp_test_` keys are accepted, so checkout cannot charge real money.
+- If payment succeeds but seat confirmation fails, the backend requests a refund. Cancelling a Razorpay booking also requests a refund.
+- Set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` on the backend to enable the sandbox. Without them, the API reports that checkout is unavailable.
 
 ### QR Ticketing
 - HMAC-SHA256 signed QR tokens prevent forgery.
@@ -181,6 +189,8 @@ The backend server starts BullMQ workers when Redis is available. `npm run worke
 | `RESEND_API_KEY` | (empty) | Resend API key for email (production) |
 | `RESEND_FROM_EMAIL` | (empty) | Verified sender email in Resend |
 | `BREVO_API_KEY` | (empty) | Brevo transactional email API key |
+| `RAZORPAY_KEY_ID` | (empty) | Razorpay sandbox key ID; must start with `rzp_test_` |
+| `RAZORPAY_KEY_SECRET` | (empty) | Razorpay sandbox secret; never expose to frontend |
 | `SMTP_HOST` | `smtp.gmail.com` | SMTP server host (fallback) |
 | `SMTP_PORT` | `587` | SMTP server port (fallback) |
 | `SMTP_USER` | (empty) | SMTP authentication username (fallback) |

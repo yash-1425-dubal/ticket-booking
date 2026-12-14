@@ -369,31 +369,34 @@ Broadcasts `seatReleased` via Socket.IO to the event room.
 
 ### POST /api/bookings/:eventId
 
-Create a booking. _(Auth required, idempotent)_
+Create a Razorpay sandbox order for seats already held by the authenticated user. _(Auth required, idempotent)_
 
 ```
-Headers: { "Idempotency-Key": "uuid" }   // required
+Headers: { "Idempotency-Key": "uuid" }
 
 Body: {
-  "seatIds": ["uuid", "uuid", ...],       // 1-10 seats, must be HELD by user
-  "couponCode": "string (optional)"
+  "seatIds": ["uuid", "uuid", ...]        // 1-10 distinct seats, must be HELD by user
 }
-Response 201: {
-  "booking": {
-    "id": "uuid",
-    "userId": "uuid",
-    "eventId": "uuid",
-    "status": "CONFIRMED",
-    "totalAmount": "50.00",
-    "createdAt": "ISO 8601"
-  },
-  "seats": [{ "id", "seatNumber", "row", "col", "category", "price" }],
-  "payment": { "id", "amount", "method": "CARD", "status": "PAID", "paidAt" },
-  "qrData": { "qrCode": "base64 PNG", "secret": "hmac-secret", "bookingId": "uuid" }
-}
+Response 201: { "keyId": "rzp_test_...", "orderId": "order_...", "amount": 50000, "currency": "INR" }
 ```
 
-Idempotency: If the same `Idempotency-Key` is sent again, the existing booking is returned instead of creating a duplicate. The key is scoped per-user.
+The amount is calculated by the backend from database seat prices and is returned in paise. The checkout receives only the public test key ID; the secret stays on the backend.
+
+### POST /api/bookings/:eventId/verify-payment
+
+Verify Razorpay's checkout signature and provider payment status, then confirm the booking. _(Auth required)_
+
+```
+Body: {
+  "seatIds": ["uuid", "uuid", ...],
+  "razorpay_order_id": "order_...",
+  "razorpay_payment_id": "pay_...",
+  "razorpay_signature": "hex HMAC-SHA256"
+}
+Response 200: { "booking": { "id": "uuid", "status": "CONFIRMED", "totalAmount": "500.00" }, "qrImage": "data:image/png;base64,...", "totalAmount": 500 }
+```
+
+Verification checks the HMAC, user/event/seat selection, INR amount, and captured payment with Razorpay before the booking transaction marks the seats BOOKED. Only test keys are accepted.
 
 ### GET /api/bookings
 
@@ -426,7 +429,7 @@ Body: { "reason": "string (optional, max 500 chars)" }
 Response 200: { "message": "Booking cancelled", "booking": { "id", "status": "CANCELLED", ... } }
 ```
 
-On cancellation: seats are released to `AVAILABLE`, and the waitlist promotion cascade is triggered via `promoteWaitlist()`.
+On cancellation: a Razorpay payment is refunded (or marked `REFUND_PENDING` if the provider has not finished processing), seats are released to `AVAILABLE`, and the waitlist promotion cascade is triggered via `promoteWaitlist()`.
 
 ---
 

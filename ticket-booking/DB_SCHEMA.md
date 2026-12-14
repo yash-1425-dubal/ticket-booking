@@ -20,7 +20,7 @@ An event receives its own seat rows from its venue layout. Seat category and pri
 
 - **Booking**: user ID, event ID, status, total amount, optional unique idempotency key, timestamps.
 - **BookingSeat**: booking ID, seat ID, and the booked price; `(bookingId, seatId)` is unique.
-- **Payment**: one record per booking with amount, method, status, and paid timestamp. The current app creates an internal payment record; it does not integrate a payment gateway.
+- **Payment**: one record per booking with amount, method, status, paid timestamp, and optional unique Razorpay order/payment/refund IDs. New bookings are created only after the backend verifies the Razorpay payment. Refunds can be `REFUNDED` or `REFUND_PENDING` while the provider processes them.
 - **TicketVerification**: booking ID, optional verifier, verification status, and scan timestamp. QR tokens are signed using HMAC; the token itself is generated from booking data rather than persisted as a schema field.
 
 Booking states are `PENDING`, `CONFIRMED`, `CANCELLED`, and `REFUNDED`. Payment status is stored as a string.

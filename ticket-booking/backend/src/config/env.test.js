@@ -58,4 +58,37 @@ describe('validateStartupEnv', () => {
       JWT_REFRESH_SECRET: 'local-refresh-secret',
     })).not.toThrow();
   });
+
+  test('accepts paired Razorpay test credentials', () => {
+    expect(() => validateStartupEnv({
+      NODE_ENV: 'test',
+      DATABASE_URL: 'postgresql://localhost/app',
+      JWT_SECRET: 'local-secret',
+      JWT_REFRESH_SECRET: 'local-refresh-secret',
+      RAZORPAY_KEY_ID: 'rzp_test_sample',
+      RAZORPAY_KEY_SECRET: 'sandbox-secret',
+    })).not.toThrow();
+  });
+
+  test('rejects live Razorpay keys', () => {
+    expect(() => validateStartupEnv({
+      NODE_ENV: 'test',
+      DATABASE_URL: 'postgresql://localhost/app',
+      JWT_SECRET: 'local-secret',
+      JWT_REFRESH_SECRET: 'local-refresh-secret',
+      RAZORPAY_KEY_ID: 'rzp_live_sample',
+      RAZORPAY_KEY_SECRET: 'live-secret',
+    })).toThrow(/Only Razorpay test keys are permitted/);
+  });
+
+  test('requires both Razorpay credentials together', () => {
+    expect(() => validateStartupEnv({
+      NODE_ENV: 'test',
+      DATABASE_URL: 'postgresql://localhost/app',
+      JWT_SECRET: 'local-secret',
+      JWT_REFRESH_SECRET: 'local-refresh-secret',
+      RAZORPAY_KEY_ID: 'rzp_test_sample',
+      RAZORPAY_KEY_SECRET: '',
+    })).toThrow(/must be configured together/);
+  });
 });
