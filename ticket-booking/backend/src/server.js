@@ -1,6 +1,7 @@
 const http = require('http');
-const app = require('./app');
 const env = require('./config/env');
+env.validateStartupEnv();
+const app = require('./app');
 const { initSocketServer } = require('./sockets');
 const { initQueues, getQueue } = require('./queues/queues');
 const { setupWorkers } = require('./queues/workers');

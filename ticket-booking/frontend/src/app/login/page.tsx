@@ -21,7 +21,12 @@ export default function LoginPage() {
     try {
       await login(email, password);
       const redirect = searchParams.get('redirect');
-      router.push(redirect && redirect.startsWith('/') ? redirect : '/');
+      const safeRedirect = redirect && redirect.startsWith('/')
+        && !redirect.startsWith('//')
+        && !redirect.startsWith('/\\')
+        ? redirect
+        : '/';
+      router.push(safeRedirect);
     } catch (err: any) {
       setError(err.message);
     } finally {

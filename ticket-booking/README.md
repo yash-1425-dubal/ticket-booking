@@ -87,7 +87,7 @@ A full-stack ticket booking platform with real-time seat selection, waitlist man
 
 ## Prerequisites
 
-- **Node.js** 18+ (22 LTS recommended)
+- **Node.js** 20.19+ (22 LTS recommended)
 - **PostgreSQL** 16+
 - **Redis** 7+ (optional -- queue/rate-limiting fallback to in-memory)
 - **npm** 9+
@@ -191,6 +191,10 @@ npm run worker:bullmq
 | `LOG_LEVEL` | `info` | Logging verbosity |
 | `PARSE_API_KEY` | (empty) | API key for BookMyShow scraper (Parse.bot) |
 | `PARSE_BASE_URL` | (empty) | Base URL for BookMyShow scraper API |
+| `NEXT_PUBLIC_API_URL` | `http://localhost:4000/api` in development | Backend API base URL; required for production frontend deployments |
+| `NEXT_PUBLIC_WS_URL` | `http://localhost:4000` in development | Backend Socket.IO URL; set for production real-time seat updates |
+
+The backend exits before listening if `DATABASE_URL` is missing or is not a PostgreSQL URL, or if either JWT secret is missing. In production, set `FRONTEND_URL` and provide distinct, randomly generated JWT secrets of at least 32 characters. The frontend does not fall back to `localhost` in production: configure its public API and WebSocket URLs in the deployment environment.
 
 ## Architecture Overview
 
@@ -322,7 +326,7 @@ If user doesn't book within 15 min:
 1. New Project → Add PostgreSQL, Redis
 2. Add Backend service → Root: `ticket-booking/backend`
 3. Variables: `DATABASE_URL`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `FRONTEND_URL`, `REDIS_URL`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL`
-4. Start Command: `npx prisma migrate deploy && node src/server.js`
+4. Start Command: `node src/config/checkEnv.js && npx prisma migrate deploy && node src/server.js`
 
 ### Vercel (Frontend)
 1. Import GitHub repo → Root: `ticket-booking/frontend`

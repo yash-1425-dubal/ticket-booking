@@ -5,6 +5,7 @@ const env = require('../../config/env');
 const prisma = require('../../config/prisma');
 const ApiError = require('../../utils/ApiError');
 const safeUser = require('../../utils/safeUser');
+const { buildResetPasswordUrl } = require('./auth.links');
 
 const SALT_ROUNDS = 10;
 const ACCESS_TOKEN_EXPIRY = '15m';
@@ -169,7 +170,7 @@ async function forgotPassword(input) {
     const { getQueue } = require('../../queues/queues');
     const emailQueue = getQueue('email');
     if (emailQueue) {
-      const resetUrl = `${env.FRONTEND_URL}/reset-password?token=${resetToken}`;
+      const resetUrl = buildResetPasswordUrl(env.FRONTEND_URL, resetToken);
       await emailQueue.add('password-reset', {
         userId: user.id,
         email: user.email,

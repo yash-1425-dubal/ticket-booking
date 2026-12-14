@@ -4,8 +4,8 @@ dotenv.config();
 const env = {
   PORT: parseInt(process.env.PORT, 10) || 4000,
   DATABASE_URL: process.env.DATABASE_URL,
-  JWT_SECRET: process.env.JWT_SECRET || 'dev-jwt-secret',
-  JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET || 'dev-refresh-secret',
+  JWT_SECRET: process.env.JWT_SECRET || '',
+  JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET || '',
   FRONTEND_URL: process.env.FRONTEND_URL || 'http://localhost:3000',
   REDIS_URL: process.env.REDIS_URL || 'redis://localhost:6379',
   SMTP_HOST: process.env.SMTP_HOST || 'smtp.gmail.com',
@@ -24,5 +24,37 @@ const env = {
   PARSE_API_KEY: process.env.PARSE_API_KEY || '',
   PARSE_BASE_URL: process.env.PARSE_BASE_URL || '',
 };
+
+function validateStartupEnv(values = process.env) {
+  const missing = [];
+  for (const name of ['DATABASE_URL', 'JWT_SECRET', 'JWT_REFRESH_SECRET']) {
+    if (!values[name] || !values[name].trim()) missing.push(name);
+  }
+  if (values.DATABASE_URL && !/^postgres(?:ql)?:\/\//i.test(values.DATABASE_URL.trim())) {
+    throw new Error('DATABASE_URL must be a PostgreSQL connection URL');
+  }
+
+  if (values.NODE_ENV === 'production') {
+    for (const name of ['FRONTEND_URL']) {
+      if (!values[name] || !values[name].trim()) missing.push(name);
+    }
+
+    for (const name of ['JWT_SECRET', 'JWT_REFRESH_SECRET']) {
+      if (!values[name] || values[name].length < 32
+        || /^(dev-|change-this)/i.test(values[name])) {
+        if (!missing.includes(name)) missing.push(name);
+      }
+    }
+    if (values.JWT_SECRET && values.JWT_SECRET === values.JWT_REFRESH_SECRET) {
+      missing.push('distinct JWT_SECRET and JWT_REFRESH_SECRET');
+    }
+  }
+
+  if (missing.length) {
+    throw new Error(`Missing or unsafe required environment variables: ${missing.join(', ')}`);
+  }
+}
+
+env.validateStartupEnv = validateStartupEnv;
 
 module.exports = env;

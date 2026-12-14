@@ -1,7 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
-const env = require('./config/env');
+const { corsOrigin } = require('./config/cors');
 const routes = require('./routes');
 const errorMiddleware = require('./middleware/error.middleware');
 
@@ -9,19 +9,8 @@ const app = express();
 
 // Security
 app.use(helmet());
-const allowedOrigins = env.FRONTEND_URL
-  .split(',')
-  .map((origin) => origin.trim())
-  .filter(Boolean);
-
 app.use(cors({
-  origin(origin, callback) {
-    if (!origin || allowedOrigins.includes(origin) || allowedOrigins.includes('*')) {
-      callback(null, true);
-      return;
-    }
-    callback(new Error('Origin not allowed by CORS'));
-  },
+  origin: corsOrigin,
   credentials: true,
 }));
 

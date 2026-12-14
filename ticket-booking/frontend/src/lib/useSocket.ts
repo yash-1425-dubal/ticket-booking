@@ -2,14 +2,13 @@
 
 import { useEffect, useRef, useCallback } from 'react';
 import { io, Socket } from 'socket.io-client';
-
-const SOCKET_URL = process.env.NEXT_PUBLIC_WS_URL || 'http://localhost:4000';
+import { SOCKET_URL } from './socket-url';
 
 export function useSocket(eventId?: string) {
   const socketRef = useRef<Socket | null>(null);
 
   useEffect(() => {
-    if (!eventId) return;
+    if (!eventId || !SOCKET_URL) return;
     const socket = io(SOCKET_URL);
     socketRef.current = socket;
 

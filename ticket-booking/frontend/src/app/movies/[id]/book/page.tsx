@@ -7,6 +7,7 @@ import { useAuth } from '@/lib/auth-context';
 import SeatMap from '@/components/SeatMap';
 import Link from 'next/link';
 import { io } from 'socket.io-client';
+import { SOCKET_URL } from '@/lib/socket-url';
 
 interface Seat {
   id: string;
@@ -82,9 +83,8 @@ export default function BookingPage() {
 
   // Real-time socket updates for seat map
   useEffect(() => {
-    if (!eventId) return;
+    if (!eventId || !SOCKET_URL) return;
 
-    const SOCKET_URL = process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:4000';
     const socket = io(SOCKET_URL);
 
     socket.on('connect', () => {

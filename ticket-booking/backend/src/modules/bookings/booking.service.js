@@ -3,7 +3,6 @@ const redis = require('../../config/redis');
 const env = require('../../config/env');
 const ApiError = require('../../utils/ApiError');
 const { acquireLock, releaseLock } = require('../../utils/redisLock');
-const { v4: uuidv4 } = require('uuid');
 const { generateQrImage } = require('../qr/qr.service');
 
 // 3-tier email sender: Resend API → SMTP → Ethereal fallback
