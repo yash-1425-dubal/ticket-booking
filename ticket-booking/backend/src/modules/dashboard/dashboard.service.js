@@ -1,7 +1,7 @@
 const prisma = require('../../config/prisma');
 
 async function getOrganizerDashboard(userId) {
-  const [movies, totalBookings, totalRevenue, cancelledBookings] = await Promise.all([
+  const [movies, totalBookings, totalRevenue, cancelledBookings, eventRecords, eventBookings] = await Promise.all([
     prisma.movie.findMany({
       where: { organizerId: userId },
       include: {
@@ -27,6 +27,20 @@ async function getOrganizerDashboard(userId) {
         event: { movie: { organizerId: userId } },
         status: 'CANCELLED',
       },
+    }),
+    prisma.event.findMany({
+      where: { movie: { organizerId: userId } },
+      include: {
+        movie: { select: { title: true, venue: { select: { name: true } } } },
+      },
+      orderBy: { startTime: 'asc' },
+    }),
+    prisma.booking.findMany({
+      where: {
+        event: { movie: { organizerId: userId } },
+        status: 'CONFIRMED',
+      },
+      select: { eventId: true, totalAmount: true },
     }),
   ]);
 
@@ -68,6 +82,21 @@ async function getOrganizerDashboard(userId) {
     availableSeats: perMovieMap[movie.id]?.availableSeats || 0,
     bookedSeats: perMovieMap[movie.id]?.bookedSeats || 0,
   }));
+  const eventRevenueMap = new Map();
+  for (const booking of eventBookings) {
+    const current = eventRevenueMap.get(booking.eventId) || { bookings: 0, revenue: 0 };
+    current.bookings += 1;
+    current.revenue += Number(booking.totalAmount);
+    eventRevenueMap.set(booking.eventId, current);
+  }
+  const eventRevenue = eventRecords.map((event) => ({
+    id: event.id,
+    title: event.movie.title,
+    venue: event.movie.venue?.name || '',
+    startTime: event.startTime,
+    bookings: eventRevenueMap.get(event.id)?.bookings || 0,
+    revenue: eventRevenueMap.get(event.id)?.revenue || 0,
+  }));
 
   return {
     eventsCount: movies.length,
@@ -78,6 +107,7 @@ async function getOrganizerDashboard(userId) {
     occupancyRate: totalSeats > 0 ? Math.round((bookedSeats / totalSeats) * 100) : 0,
     availableSeats: totalSeats - bookedSeats,
     waitlistCount,
+    eventRevenue,
   };
 }
 

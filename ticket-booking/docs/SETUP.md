@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- **Node.js** 22+ (tested with 22.x)
+- **Node.js** 20.19+ (or a supported newer release)
 - **npm** 10+
 - **Docker & Docker Compose** (for PostgreSQL and Redis)
 - **Git** (optional, for version control)
@@ -39,41 +39,13 @@ This starts:
 
 ### 3. Configure environment
 
-The backend `.env` file is pre-configured for local development:
+From the `ticket-booking/` project directory, copy the template into the backend and edit it:
 
-```env
-# Database
-DATABASE_URL="postgresql://ticketuser:ticketpass@localhost:5433/ticketdb?schema=public"
-
-# Auth secrets (change in production)
-JWT_SECRET="dev-jwt-secret-change-in-production"
-JWT_REFRESH_SECRET="dev-refresh-secret-change-in-production"
-
-# Server
-PORT=4000
-FRONTEND_URL="http://localhost:3000"
-
-# Redis
-REDIS_URL="redis://localhost:6379"
-
-# SMTP (optional, for email features)
-SMTP_HOST="smtp.gmail.com"
-SMTP_PORT=587
-SMTP_USER="your-email@gmail.com"
-SMTP_PASS="your-app-password"
-EMAIL_FROM="ticket_booking@ticketbooking.com"
-
-# BullMQ
-BULLMQ_JOB_ATTEMPTS=3
-BULLMQ_BACKOFF_DELAY_MS=5000
-
-# Seat hold / waitlist TTL
-SEAT_HOLD_TTL_MINUTES=10
-WAITLIST_OFFER_TTL_MINUTES=15
-
-# Logging
-LOG_LEVEL=debug
+```powershell
+Copy-Item .env.example backend\.env
 ```
+
+Set `DATABASE_URL`, distinct random JWT secrets, `FRONTEND_URL`, and any email-provider credentials required for your deployment.
 
 **Note:** The PostgreSQL port in Docker Compose is `5433:5432` to avoid conflicts with a local PostgreSQL instance on the default port `5432`. The `DATABASE_URL` in `.env` uses `localhost:5433`.
 
@@ -81,7 +53,7 @@ LOG_LEVEL=debug
 
 ```bash
 cd backend
-npx prisma migrate dev --name init
+npx prisma migrate dev
 ```
 
 ### 5. Seed demo data
@@ -91,12 +63,9 @@ cd backend
 npm run prisma:seed
 ```
 
-This creates:
-- **Admin**: admin@ticketbook.com / admin123
-- **Organizer**: organizer@ticketbook.com / organizer123
-- **Customer**: customer@ticketbook.com / customer123
-- Sample venues (Mumbai, Delhi, Bangalore, Chennai, Hyderabad)
-- Sample movies with events and auto-generated seats
+This creates local development users and sample venues, movies, events, and seats. Seed data is defined in `backend/prisma/seed.js`.
+
+**Run the seed script only against a local development database.** Render deployments apply migrations but do not run the seed script, so demo accounts are not automatically present in production.
 
 ### 6. Start the application
 
@@ -176,7 +145,7 @@ Install Redis locally and start the server:
 redis-server
 ```
 
-The application will gracefully degrade if Redis is unavailable (falls back to database-only seat cleanup, no caching/locking).
+The application continues to protect seat transitions with conditional database updates if Redis is unavailable. Redis adds cross-instance locks and BullMQ jobs; database-backed seat cleanup continues without it.
 
 ---
 
@@ -240,10 +209,7 @@ taskkill /PID <PID> /F
 
 ### Redis unavailable warning
 
-The app logs `Redis unavailable, running without caching/locking` if Redis is not reachable. The system continues to work:
-- Seat holds use database TTL checks instead of Redis
-- Fallback cron (`setInterval` at 30s) handles expired seat cleanup
-- BullMQ job queues are unavailable (email sending, waitlist promotion)
+The app logs a Redis-unavailable warning if Redis is not reachable. Conditional database seat updates and the fallback cleanup interval continue to enforce holds and waitlist expiry. Email uses a configured direct provider when the BullMQ queue is unavailable.
 
 Start Redis with `docker compose up -d redis` to restore full functionality.
 
@@ -257,10 +223,6 @@ Run `npx prisma generate` from the `backend/` directory after installing depende
 
 ---
 
-## Demo Accounts
+## Local test accounts
 
-| Role | Email | Password |
-|------|-------|----------|
-| Admin | admin@ticketbook.com | admin123 |
-| Organizer | organizer@ticketbook.com | organizer123 |
-| Customer | customer@ticketbook.com | customer123 |
+The local seed script creates development-only test users. Run `npm run prisma:seed` only against a local development database and inspect `backend/prisma/seed.js` for the generated test data. Never run the seed script against production; deployed services do not create demo users automatically.

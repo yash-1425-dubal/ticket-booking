@@ -1,52 +1,21 @@
 # Ticket Booking System — System Design
 
-## 1. Seat Hold / TTL Mechanism
+## Seat holds, expiry, and concurrency
 
-When a user selects seats and requests a hold, the backend does two things atomically:
+Each event has persisted seats with a category, price, status, holder, hold start, and `heldUntil` timestamp. A normal customer hold uses `SEAT_HOLD_TTL_MINUTES` (10 minutes by default); a waitlist offer uses its own `WAITLIST_OFFER_TTL_MINUTES` (15 minutes by default).
 
-1. **Database lock**: Each `Seat` row carries a `version` integer (optimistic lock). The hold update uses `version: { increment: 1 }` in Prisma, which produces `UPDATE seats SET status='HELD', version=version+1 WHERE id=? AND version=?`. If two requests arrive for the same seat, only the first succeeds — the second sees a stale version and updates zero rows.
+The database is the source of truth. A hold runs in a Prisma transaction and conditionally changes each requested seat only when its event matches and its status is `AVAILABLE`. If any seat cannot be claimed, the transaction rolls back the complete batch. Redis per-seat locks reduce contention when Redis is available, but correctness does not depend on Redis. Booking similarly requires the seat to remain `HELD` by that customer and not be past `heldUntil`; conditional updates inside the transaction prevent a second booking from winning. The `version` field is incremented for change tracking, not used as the concurrency guard.
 
-2. **Redis TTL**: Each held seat gets a Redis key `seat:hold:<seatId>` with `SET NX PX 600000` (10-minute TTL). Both the database transaction and the Redis write must succeed for the hold to be valid. The Redis key serves as a fast in-memory check before touching the database.
+The API returns the expiry time and the frontend displays a countdown. Expired holds are released by a 30-second BullMQ scheduler when Redis is available and by a database-scanning interval as a fallback. Cleanup uses conditional updates so it cannot make a seat available after another operation has booked or re-held it. Seat changes are broadcast through Socket.IO to event rooms.
 
-A BullMQ recurring job scans for expired holds every 30 seconds (`seat-cleanup` queue). It queries seats where `status = 'HELD'` and `heldAt < NOW() - INTERVAL '10 minutes'`, releases them back to `AVAILABLE`, and clears the Redis keys. On release, a `seatReleased` Socket.IO event is broadcast so all connected clients see the seat become available in real time.
+## Waitlist promotion
 
-The frontend runs a local countdown from the `expiresAt` timestamp returned by the hold endpoint. When the counter hits zero, it clears the selected/hold state without waiting for the server — the user sees immediate feedback, and the server-side cleanup confirms the release asynchronously.
+Customers can join a queue for a seat category only when that event has no available seats in that category. Entries are ordered by queue position, then creation time. On cancellation or hold expiry, promotion reserves an available seat and marks the first waiting entry `PROMOTED` in a transaction. The entry records its offered seat and expiry; the seat's `heldUntil` is set to the offer deadline.
 
-## 2. Concurrency Prevention
+The promoted customer receives an in-app notification, a Socket.IO event, and an email containing a booking link with the offer ID. The authenticated `/waitlist/my` endpoint returns the customer's active offer and seat ID. Opening the link after login restores the held seat and countdown; login redirects preserve the offer URL. Other event viewers receive the seat-status update but do not gain the promoted customer's hold.
 
-Concurrency is addressed at three levels:
+BullMQ schedules offer expiry when available. The database cleanup is the fallback and uses the same expiry rules. Expiring an offer marks its entry `EXPIRED`, releases the seat, notifies the customer, and attempts to promote the next entry. A successful booking marks its matching offer `FULFILLED`. Explicit release of an offered seat cancels that offer and passes the seat to the next eligible customer.
 
-**Database transactions**: All seat-state mutations run inside Prisma `$transaction`. For bookings, the transaction reads all requested seats, verifies each is `HELD` and `heldBy` matches the current user, then updates them to `BOOKED`. If any seat fails validation, the entire transaction rolls back — no partial bookings.
+## Tickets and email
 
-**Optimistic locking via version column**: Every `Seat` update increments `version`. This prevents lost updates when two requests race. The `WHERE version=?` clause means the second writer updates zero rows; the application code can detect this and reject the request.
-
-**Redis distributed locks**: Before processing a hold or booking, the system acquires a Redis lock scoped to `lock:seat:<seatId>` using `SET NX PX 2000`. This serialises concurrent requests at the application level even across multiple server instances. The short 2-second TTL prevents prolonged blocking if a worker crashes while holding the lock.
-
-**Idempotency**: Booking creation accepts an `idempotencyKey` (generated on the client as a UUID). If a duplicate key arrives, the system returns the existing booking rather than creating a duplicate payment or seat assignment. This is safe against network retries and double-clicks.
-
-## 3. Waitlist Auto-Assignment Flow
-
-When a seat becomes available (cancellation or expiry), the system calls `promoteWaitlist(showId, seatId)`:
-
-1. Reads the released seat's `category` (e.g., PREMIUM).
-2. Queries the waitlist for the first `WAITING` entry matching `(showId, category)`, ordered by `position` ascending.
-3. Updates the waitlist entry to `PROMOTED`.
-4. Creates an in-app `Notification` and enqueues an email job with a "Book Now" link.
-5. Places a **temporary hold** on the seat for the promoted user (`status = 'HELD'`, `heldBy = userId`, `heldAt = now`).
-6. Enqueues a delayed BullMQ job (`offer-expiry`) with delay = `WAITLIST_OFFER_TTL_MINUTES` (default 15).
-7. Broadcasts a `waitlistPromoted` Socket.IO event to `show:<showId>`.
-
-The FIFO order is maintained by the `position` column — each join assigns `MAX(position) + 1` for the given show/category, and promotion picks `MIN(position)`.
-
-## 4. Time-Limited Offer Handling
-
-Once promoted, the user has a configurable window (`WAITLIST_OFFER_TTL_MINUTES`, default 15) to book. The delayed BullMQ job `offer-expiry` fires after this period:
-
-1. **Validates**: Checks that the seat is still `HELD` by the promoted user. If not (user already booked or the offer was manually released), the job is a no-op.
-2. **Releases**: Updates the seat to `AVAILABLE`, clears `heldBy`/`heldAt`, and broadcasts `seatReleased`.
-3. **Notifies**: Creates a `WAITLIST_EXPIRED` notification for the user.
-4. **Cascades**: Calls `promoteWaitlist` again for the same seat, awarding it to the next person in line.
-
-This ensures that if the promoted user doesn't act within the window, the opportunity passes to the next waiting user with zero manual intervention. The cascade continues until either a user books the seat or the waitlist is exhausted.
-
-The offer TTL is deliberately short (15 minutes) to minimise the gap between promotion and resolution. The frontend displays a countdown timer on the booking page, and the "Hold expiry" banner turns red below 2 minutes for urgency.
+Confirmed bookings generate a QR image containing a booking URL and an HMAC-signed token. The same signed QR image is attached to the confirmation email. The ticket page verifies the token against the booking, rejects cancelled bookings, and records verification attempts. Email can use Resend, Brevo, SMTP, or a development Ethereal inbox; production delivery requires valid provider configuration. Email jobs use BullMQ when Redis is available and direct sending otherwise.

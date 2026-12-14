@@ -143,8 +143,9 @@ Each module follows a feature-based structure: `routes.js`, `controller.js`, `se
 1. BROWSE  -->  User searches/ browses movies and events
 2. SELECT  -->  User clicks seats on interactive SeatMap component
 3. HOLD    -->  POST /api/events/:eventId/seats/hold
-                ├── Redis SET NX PX 600000 (seat hold key)
-                └── Prisma UPDATE seat SET status=HELD (optimistic lock via version)
+                ├── Prisma conditional update from AVAILABLE within a transaction
+                ├── Persist heldBy and heldUntil as the authoritative hold state
+                └── Redis locks/TTL keys provide supplemental coordination when available
 4. CHECKOUT -->  POST /api/bookings (with idempotencyKey)
                 ├── Validates all seats are HELD by this user
                 ├── Creates Booking + BookingSeats + Payment records

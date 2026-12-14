@@ -15,7 +15,7 @@ interface EventItem {
 interface MovieWithEvents {
   id: string;
   title: string;
-  venue: { name: string };
+  venue: { name: string; totalRows: number; premiumRows: number; standardRows: number };
   _count?: { events: number };
   events: EventItem[];
 }
@@ -140,6 +140,15 @@ export default function OrganizerEventsPage() {
     return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
   };
 
+  const selectedVenue = movies.find((movie) => movie.id === form.movieId)?.venue;
+  const premiumEnd = selectedVenue ? Math.min(selectedVenue.premiumRows, selectedVenue.totalRows) : 0;
+  const standardEnd = selectedVenue
+    ? Math.min(selectedVenue.premiumRows + selectedVenue.standardRows, selectedVenue.totalRows)
+    : 0;
+  const categoryRows = selectedVenue
+    ? `Premium 1-${premiumEnd}, Standard ${premiumEnd + 1}-${standardEnd}, Economy ${standardEnd + 1}-${selectedVenue.totalRows}`
+    : 'Premium, Standard, and Economy rows follow the selected venue layout.';
+
   if (authLoading) return <div className="max-w-5xl mx-auto px-4 py-8"><p>Loading...</p></div>;
   if (!user || (user.role !== 'ORGANIZER' && user.role !== 'ADMIN')) return null;
 
@@ -221,7 +230,7 @@ export default function OrganizerEventsPage() {
                       </div>
                     ))}
                   </div>
-                  <p className="text-xs text-gray-400 mt-2">Seats generated automatically from venue layout (PREMIUM rows 1-3, STANDARD rows 4-6, ECONOMY 7+)</p>
+                  <p className="text-xs text-gray-400 mt-2">Seats are generated automatically. {categoryRows}</p>
                 </div>
               )}
 

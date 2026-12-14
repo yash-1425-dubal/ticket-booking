@@ -3,8 +3,8 @@
 ## Frontend (Vercel)
 **https://ticket-booking-wheat-mu.vercel.app**
 
-## Backend (Railway)
-Deploy on Railway with service root at `ticket-booking/backend`
+## Backend (Render)
+**https://ticket-booking-ckvl.onrender.com**
 
 ---
 
@@ -27,7 +27,7 @@ Deploy on Railway with service root at `ticket-booking/backend`
 | Admin Dashboard | https://ticket-booking-wheat-mu.vercel.app/admin/dashboard |
 | Admin Users | https://ticket-booking-wheat-mu.vercel.app/admin/users |
 | Admin Venues | https://ticket-booking-wheat-mu.vercel.app/admin/venues |
-| Queue Dashboard (Bull Board) | `https://your-railway-url/admin/queues` |
+| Queue Dashboard (Bull Board) | `https://ticket-booking-ckvl.onrender.com/admin/queues` |
 
 ### Organizer
 | Feature | URL |
@@ -40,7 +40,7 @@ Deploy on Railway with service root at `ticket-booking/backend`
 
 ## API Endpoints (Backend)
 
-Base URL: `https://your-railway-url/api`
+Base URL: `https://ticket-booking-ckvl.onrender.com/api`
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
@@ -51,27 +51,27 @@ Base URL: `https://your-railway-url/api`
 | `/movies` | GET | List movies with filters |
 | `/movies/:id` | GET | Get movie details with events |
 | `/events/:id` | GET | Get event details |
-| `/events/:id/seats` | GET | Get seat map for event |
-| `/seats/hold` | POST | Hold seats |
-| `/seats/release` | POST | Release held seats |
-| `/bookings` | POST | Create booking (returns QR) |
+| `/events/:eventId/seats` | GET | Get seat map for event |
+| `/events/:eventId/seats/hold` | POST | Hold available seats |
+| `/events/:eventId/seats/release` | POST | Release held seats |
+| `/bookings/:eventId` | POST | Create booking (returns signed QR) |
 | `/bookings` | GET | List user bookings |
 | `/bookings/:id` | GET | Get booking details |
 | `/bookings/:id/cancel` | POST | Cancel booking |
 | `/waitlist/join` | POST | Join waitlist |
-| `/waitlist/leave` | POST | Leave waitlist |
 | `/waitlist/my` | GET | Get user waitlists |
-| `/qr/verify/:token` | GET | Verify QR ticket |
+| `/qr/:bookingId/verify?token=...` | GET | Verify QR ticket |
 | `/search` | GET | Search movies/events |
 | `/coupons/validate` | POST | Validate coupon |
-| `/reviews` | POST | Add review |
-| `/reviews/movie/:id` | GET | Get movie reviews |
+| `/reviews/movie/:movieId` | GET/POST | List or add movie reviews |
+
+See [API.md](./API.md) for access requirements and the complete route reference.
 
 ---
 
 ## WebSocket Events
 
-Connect to: `https://your-railway-url`
+Connect to: `https://ticket-booking-ckvl.onrender.com`
 
 Rooms:
 - `event:<eventId>` - Seat status changes

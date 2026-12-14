@@ -1,392 +1,139 @@
-# Ticket Booking API Documentation
+# HTTP API
 
-Base URL: `http://localhost:4000/api`
+The API is served by the backend on port `4000` by default. Deployed base URL: `https://ticket-booking-ckvl.onrender.com/api`.
+
+Most endpoints return `{ "success": true, "message": "...", "data": ... }`. Organizer report endpoints return their JSON object directly. Errors return a non-2xx status and a human-readable `message`.
 
 ## Authentication
 
-All protected endpoints require a JWT access token in the `Authorization` header:
+Protected endpoints require `Authorization: Bearer <accessToken>`.
 
-```
-Authorization: Bearer <access_token>
-```
+| Method and path | Access | Purpose |
+|---|---|---|
+| `POST /auth/register` | Public | Create a customer or organizer. `role` may be `CUSTOMER` or `ORGANIZER`; admin registration is rejected. |
+| `POST /auth/login` | Public | Authenticate with email/password. |
+| `POST /auth/refresh` | Public | Rotate a refresh token. |
+| `GET /auth/me` | Authenticated | Read the current profile. |
+| `PATCH /auth/me` | Authenticated | Update profile details/password. |
+| `POST /auth/forgot-password` | Public | Request a reset email. |
+| `POST /auth/reset-password/:token` | Public | Set a password with a valid reset token. |
+| `POST /auth/verify-email/:token` | Public | Verify an email address. |
+| `POST /auth/resend-verification` | Authenticated | Send another verification email. |
 
-### Auth Endpoints
+## Movies, venues, and events
 
-#### POST /api/auth/register
-Register a new user.
+| Method and path | Access | Purpose |
+|---|---|---|
+| `GET /venues` | Public | List venues; optional `?city=` filter. |
+| `GET /venues/cities` | Public | List supported cities. |
+| `GET /venues/:id` | Public | Read venue details. |
+| `POST /venues` | Admin | Create a venue. |
+| `PATCH /venues/:id` | Admin | Update venue details/layout. |
+| `DELETE /venues/:id` | Admin | Delete a venue when database relations allow it. |
+| `GET /movies` | Public | Browse/filter movies; supports city, category, search, and status query filters. |
+| `GET /movies/mine` | Organizer/Admin | List the caller's movies and scheduled events. |
+| `GET /movies/:id` | Public | Read movie details and events. |
+| `POST /movies` | Organizer/Admin | Create a movie for a venue. |
+| `PATCH /movies/:id` | Organizer/Admin | Update a movie subject to ownership checks in the service. |
+| `DELETE /movies/:id` | Organizer/Admin | Delete a movie subject to ownership checks in the service. |
+| `POST /events` | Organizer/Admin | Create an event and generate its seats. |
+| `GET /events/:id` | Authenticated | Read event details. |
+| `PATCH /events/:id` | Organizer/Admin | Update an owned event. |
+| `DELETE /events/:id` | Organizer/Admin | Cancel an owned event. |
 
-**Body:**
-```json
-{ "name": "John Doe", "email": "john@example.com", "password": "securepass", "role": "CUSTOMER" }
-```
-`role` can be `CUSTOMER`, `ORGANIZER`, or `ADMIN` (default: `CUSTOMER`).
+Venue creation accepts `name`, `address`, `city`, `totalRows`, `seatsPerRow`, `premiumRows`, and `standardRows`. Remaining rows are Economy; Premium plus Standard rows cannot exceed total rows. Layout changes affect events created after the change.
 
-**Response:** `201`
-```json
-{ "status": "success", "data": { "user": { "id": "...", "name": "John Doe", "email": "john@example.com", "role": "CUSTOMER" }, "tokens": { "accessToken": "...", "refreshToken": "..." } } }
-```
+Event creation accepts `movieId`, ISO `startTime`/`endTime`, and optional category prices:
 
-#### POST /api/auth/login
-**Body:** `{ "email": "...", "password": "..." }`
-
-**Response:** `200` — same format as register.
-
-#### POST /api/auth/refresh
-**Body:** `{ "refreshToken": "..." }`
-
-**Response:** `200` — new access + refresh tokens.
-
-#### POST /api/auth/logout
-**Auth:** Required. **Body:** `{ "refreshToken": "..." }`
-
-**Response:** `200` — invalidates the refresh token.
-
-#### GET /api/auth/me
-**Auth:** Required.
-
-**Response:** `200` — current user profile.
-
-#### PATCH /api/auth/me
-**Auth:** Required. **Body:** `{ "name?": "...", "password?": "..." }`
-
-**Response:** `200` — updated user.
-
----
-
-## Movies
-
-#### GET /api/movies
-List all movies with their venue and next scheduled event.
-
-**Query:** `?city=cityname` (optional, filter by venue city)
-
-**Response:** `200`
-```json
-{ "status": "success", "data": [{ "id": "uuid", "title": "...", "posterUrl": "...", "description": "...", "category": "...", "venue": { "id": "uuid", "name": "...", "city": "..." }, "nextEvent": { "id": "uuid", "startTime": "ISO", "endTime": "ISO" } }] }
-```
-
-#### GET /api/movies/:id
-Get a single movie with venue, organizer, and all its events.
-
-**Response:** `200` — movie details.
-
-#### POST /api/movies
-**Auth:** Organizer/Admin.
-
-**Body:**
-```json
-{ "title": "...", "description": "...", "posterUrl": "...", "language": "...", "category": "General", "venueId": "uuid" }
-```
-
-**Response:** `201`
-
-#### PATCH /api/movies/:id
-**Auth:** Organizer (owner) or Admin.
-
-**Body:** Any subset of create fields.
-
-**Response:** `200`
-
-#### DELETE /api/movies/:id
-**Auth:** Organizer (owner) or Admin.
-
-**Response:** `200` — sets movie status to `DELETED`.
-
----
-
-## Venues
-
-#### GET /api/venues
-List all venues.
-
-**Response:** `200`
-```json
-{ "status": "success", "data": [{ "id": "uuid", "name": "...", "address": "...", "city": "...", "totalRows": 10, "seatsPerRow": 10 }] }
-```
-
-#### GET /api/venues/:id
-**Response:** `200` — venue with its movies.
-
-#### POST /api/venues
-**Auth:** Admin.
-
-**Body:**
-```json
-{ "name": "...", "address": "...", "city": "...", "totalRows": 10, "seatsPerRow": 10 }
-```
-
-**Response:** `201`
-
-#### PATCH /api/venues/:id
-**Auth:** Admin. **Body:** Any subset of create fields.
-
-**Response:** `200`
-
-#### DELETE /api/venues/:id
-**Auth:** Admin.
-
-**Response:** `200`
-
----
-
-## Events
-
-#### GET /api/events/:id
-Get event details with movie, venue, organizer, and seat/booking counts.
-
-**Response:** `200`
-
-#### POST /api/events
-**Auth:** Organizer (owner of the movie).
-
-**Body:**
 ```json
 {
   "movieId": "uuid",
-  "startTime": "2026-07-15T14:00:00.000Z",
-  "endTime": "2026-07-15T17:00:00.000Z",
+  "startTime": "2026-12-20T14:00:00.000Z",
+  "endTime": "2026-12-20T17:00:00.000Z",
   "seatPricing": { "PREMIUM": 500, "STANDARD": 300, "ECONOMY": 180 }
 }
 ```
-`seatPricing` is optional — defaults: PREMIUM=500, STANDARD=300, ECONOMY=180.
 
-**Response:** `201` — event with auto-generated seats.
+## Seat map and booking
 
-#### PATCH /api/events/:id
-**Auth:** Organizer (owner). **Body:** `{ "startTime?": "...", "endTime?": "...", "status?": "SCHEDULED|ACTIVE|COMPLETED|CANCELLED" }`
+The seat map and hold routes are nested under an event:
 
-**Response:** `200`
+| Method and path | Access | Purpose |
+|---|---|---|
+| `GET /events/:eventId/seats` | Public | Read the seat grid and current statuses. |
+| `POST /events/:eventId/seats/hold` | Authenticated | Hold `seatIds` that are available. Maximum 10 seats; the configured server TTL applies. |
+| `POST /events/:eventId/seats/release` | Authenticated | Release seats held by the caller. |
+| `POST /bookings/:eventId` | Authenticated | Confirm a booking for held `seatIds`; send an `Idempotency-Key` header. |
+| `GET /bookings` | Authenticated | List the caller's booking history. |
+| `GET /bookings/:id` | Authenticated | Read a booking owned by the caller. |
+| `POST /bookings/:id/cancel` | Authenticated | Cancel an eligible booking and release its seats. |
 
-#### DELETE /api/events/:id
-**Auth:** Organizer (owner). Sets status to `CANCELLED`.
-
-**Response:** `200`
-
----
-
-## Seats
-
-#### POST /api/seats/hold
-**Auth:** Customer.
-
-**Body:**
-```json
-{ "eventId": "uuid", "seatIds": ["uuid1", "uuid2"], "ttlMinutes": 10 }
-```
-`ttlMinutes` defaults to `SEAT_HOLD_TTL_MINUTES` env (10 min).
-
-**Response:** `200`
-```json
-{ "status": "success", "data": { "heldSeats": [...], "expiresAt": "ISO" } }
-```
-
-Uses distributed lock per seat (Redis or in-memory fallback) to prevent concurrent holds.
-
-#### POST /api/seats/release
-**Auth:** Customer.
-
-**Body:** `{ "seatIds": ["uuid1", "uuid2"] }`
-
-**Response:** `200`
-
----
-
-## Bookings
-
-#### POST /api/bookings
-**Auth:** Customer.
-
-**Body:**
-```json
-{ "eventId": "uuid", "seatIds": ["uuid1", "uuid2"] }
-```
-
-Idempotency key is required via `Idempotency-Key` header.
-
-**Flow:** Distributed lock → Prisma transaction → verify all seats HELD + owned by user → updateMany to BOOKED → create Booking + BookingSeats + Payment → clear Redis TTL → Socket.IO broadcast `seatsBooked` → notification → QR email → audit log.
-
-**Response:** `201`
-```json
-{ "status": "success", "data": { "booking": { "id": "uuid", "status": "CONFIRMED", "totalAmount": 800, "bookingSeats": [...], "payment": { "status": "COMPLETED", "amount": 800 } } } }
-```
-QR code is emailed to the user's registered email.
-
-#### GET /api/bookings
-**Auth:** Customer. List own bookings.
-
-**Query:** `?page=1&limit=10&status=CONFIRMED`
-
-**Response:** `200` — paginated bookings with event, seats, payment info.
-
-#### GET /api/bookings/:id
-**Auth:** Customer (owner) or Admin.
-
-**Response:** `200` — full booking details.
-
-#### POST /api/bookings/:id/cancel
-**Auth:** Customer (owner).
-
-**Response:** `200` — seats released, payment status set to `REFUNDED`, waitlist promoted.
-
----
-
-## Waitlist
-
-#### POST /api/waitlist
-**Auth:** Customer.
-
-**Body:** `{ "eventId": "uuid", "category": "PREMIUM" }`
-
-**Response:** `201`
-```json
-{ "status": "success", "data": { "id": "uuid", "position": 3, "status": "WAITING" } }
-```
-
-#### GET /api/waitlist/my
-**Auth:** Customer. List own waitlist entries.
-
-#### GET /api/waitlist/event/:eventId
-**Auth:** Organizer/Admin. View waitlist for an event.
-
-#### DELETE /api/waitlist/:id
-**Auth:** Customer (owner). Cancel waitlist entry.
-
----
-
-## Notifications
-
-#### GET /api/notifications
-**Auth:** Required. List user's notifications.
-
-**Query:** `?unread=true`
-
-**Response:** `200`
-```json
-{ "status": "success", "data": [{ "id": "uuid", "type": "BOOKING_CONFIRMED", "message": "...", "read": false, "createdAt": "ISO" }] }
-```
-
-#### PATCH /api/notifications/:id/read
-**Auth:** Required. Mark as read.
-
-#### POST /api/notifications/read-all
-**Auth:** Required. Mark all as read.
-
----
-
-## Email Logs (Admin)
-
-#### GET /api/email-logs
-**Auth:** Admin. Paginated email log.
-
----
-
-## Audit Logs (Admin)
-
-#### GET /api/audit-logs
-**Auth:** Admin. Paginated audit log.
-
----
-
-## Ticket Verification
-
-#### POST /api/tickets/verify
-**Auth:** Organizer/Admin.
-
-**Body:** `{ "ticketToken": "..." }`
-
-**Response:** `200` — ticket validity, seat info, event details.
-
----
-
-## Search
-
-#### GET /api/search
-**Query:** `?q=searchterm&city=pune&type=movie`
-
-Types: `movie`, `event`, `venue`. Filters by city and searches by title/name.
-
----
-
-## Dashboard
-
-#### GET /api/dashboard/organizer
-**Auth:** Organizer.
-
-**Response:** `200`
-```json
-{ "totalBookings": 42, "totalRevenue": 12600, "cancelledBookings": 3, "occupancyRate": 78.5, "waitlistCount": 12, "movies": [{ "title": "...", "totalBookings": 20, "revenue": 6000 }] }
-```
-
-#### GET /api/dashboard/admin
-**Auth:** Admin.
-
-**Response:** `200` — users by role, events by status/movies, bookings by status, venue count.
-
----
-
-## Scraper (BookMyShow Import)
-
-#### GET /api/organizer/movies
-**Auth:** Optional (unauthenticated browsing allowed). Query: `?city=pune`
-
-Returns recommended movies from BookMyShow.
-
-#### GET /api/organizer/events
-**Auth:** Optional. Query: `?city=pune`
-
-Returns event list from BookMyShow.
-
-#### GET /api/organizer/movie-details
-**Auth:** Optional. Query: `?city=pune&eventCode=ET00496605`
-
-Returns movie details from BookMyShow.
-
-#### POST /api/organizer/refresh-cache
-**Auth:** Organizer. **Body:** `{ "city": "pune", "eventCode?": "ET00496605" }`
-
-Refreshes cached movie/event data.
-
-#### POST /api/organizer/import-scraper-movie
-**Auth:** Organizer.
-
-**Body:**
-```json
-{
-  "title": "...", "description": "...", "posterUrl": "...",
-  "venueName": "...", "venueCity": "pune", "eventDate": "2026-07-20T14:00:00Z",
-  "seatPricing": { "PREMIUM": 600, "STANDARD": 350, "ECONOMY": 200 }
-}
-```
-
-**Response:** `201` — movie, event, venue, and seats auto-created.
-
----
-
-## Tickets (QR Verification)
-
-#### POST /api/tickets/verify
-Verify a QR ticket by HMAC token.
-
----
-
-## Error Format
-
-All errors follow this structure:
+Hold body:
 
 ```json
-{
-  "status": "error",
-  "message": "Human-readable error description"
-}
+{ "seatIds": ["seat-uuid-1", "seat-uuid-2"] }
 ```
 
-Common status codes: `400` (Bad Request), `401` (Unauthorized), `403` (Forbidden), `404` (Not Found), `409` (Conflict), `429` (Too Many Requests), `500` (Internal Server Error).
+Booking body:
 
-Validation errors include field details:
 ```json
-{
-  "status": "error",
-  "message": "...",
-  "errors": [{ "field": "email", "message": "Invalid email" }]
-}
+{ "seatIds": ["seat-uuid-1", "seat-uuid-2"], "couponCode": "optional" }
 ```
+
+The server validates ownership and expiry, conditionally changes seat state in a transaction, and returns booking data with a signed QR image/token.
+
+## Waitlist and tickets
+
+| Method and path | Access | Purpose |
+|---|---|---|
+| `POST /waitlist/join` | Authenticated | Join a sold-out event/category queue. Body: `{ "eventId": "uuid", "category": "PREMIUM" }`. |
+| `GET /waitlist/my` | Authenticated | List the caller's entries and active offer details. |
+| `GET /waitlist/event/:eventId` | Authenticated | Read the caller's entries for an event. |
+| `DELETE /waitlist/event/:eventId` | Authenticated | Leave a waiting category; body includes `category`. |
+| `DELETE /waitlist/:id` | Authenticated | Cancel an owned waiting entry. |
+| `GET /qr/:bookingId/qr` | Authenticated | Generate a signed QR image for a booking. |
+| `GET /qr/:bookingId/verify?token=...` | Public | Validate a signed ticket and record verification. |
+
+Promoted offers are limited by `WAITLIST_OFFER_TTL_MINUTES`; the booking URL includes the offer ID, and the authenticated waitlist endpoint verifies the current active offer.
+
+## Organizer, admin, notifications, and other features
+
+| Method and path | Access | Purpose |
+|---|---|---|
+| `GET /dashboard/organizer` | Organizer/Admin | Booking, occupancy, and revenue dashboard. |
+| `GET /organizer/events` | Organizer | List owned events. |
+| `GET /organizer/events/:id` | Organizer | Read event seats and occupancy. |
+| `GET /organizer/movies` | Organizer | List owned movies. |
+| `GET /organizer/revenue` | Organizer | Confirmed revenue totals and per-event breakdown. |
+| `GET /dashboard/admin` | Admin | Administrative dashboard data. |
+| `GET /admin/users` | Admin | List users. |
+| `PATCH /admin/users/:id/role` | Admin | Change a permitted user role. |
+| `DELETE /admin/users/:id` | Admin | Delete a non-admin user. |
+| `GET /admin/bookings` | Admin | List bookings. |
+| `GET /admin/audit-logs` | Admin | Read audit logs. |
+| `GET /notifications` | Authenticated | List notifications. |
+| `GET /notifications/unread-count` | Authenticated | Read unread count. |
+| `PATCH /notifications/:id/read` | Authenticated | Mark one notification read. |
+| `PATCH /notifications/read-all` | Authenticated | Mark all notifications read. |
+| `GET /search?q=...` | Public | Search movies/events/venues. |
+| `GET /scraper/movies?city=...` | Public | Read cached/external movie listings. |
+| `GET /scraper/events?city=...` | Public | Read cached/external event listings. |
+| `GET /scraper/movie-details?city=...&event_code=...` | Public | Read an external listing detail. |
+| `POST /scraper/import-scraper-movie` | Organizer | Import a listing as local movie/event/venue data. |
+| `POST /scraper/refresh-cache` | Organizer | Refresh cached scraper listings. |
+| `GET /reviews/movie/:movieId` | Public | Read movie reviews. |
+| `POST /reviews/movie/:movieId` | Authenticated | Create a review. |
+| `PUT /reviews/:id` | Authenticated | Update an owned review. |
+| `DELETE /reviews/:id` | Authenticated | Delete an owned review. |
+| `GET /coupons` | Admin | List coupons. |
+| `POST /coupons` | Admin | Create a coupon. |
+| `PUT /coupons/:id` | Admin | Update a coupon. |
+| `DELETE /coupons/:id` | Admin | Delete a coupon. |
+| `POST /coupons/validate` | Authenticated | Validate a coupon. |
+| `GET /admin/config` | Admin | Read system configuration. |
+| `PUT /admin/config` | Admin | Update a setting. |
+| `GET /admin/email-config` | Admin | Read configured email-provider status. |
+| `POST /admin/test-email` | Admin | Send a diagnostic email. |
+| `GET /health` | Public | Health check (full path: `/api/health`). |
+
+The source route definitions are under [backend/src/modules/](./backend/src/modules/) and [backend/src/routes/index.js](./backend/src/routes/index.js).

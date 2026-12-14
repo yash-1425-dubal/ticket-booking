@@ -27,7 +27,9 @@ async function setupWorkers() {
       html,
       attachments: attachments?.map(a => ({
         filename: a.filename,
-        content: a.content.toString('base64'),
+        content: typeof a.content === 'string' && a.encoding === 'base64'
+          ? a.content
+          : Buffer.from(a.content).toString('base64'),
       })) || [],
     };
 
@@ -87,7 +89,9 @@ async function setupWorkers() {
       ...(attachments?.length ? {
         attachment: attachments.map(a => ({
           name: a.filename,
-          content: a.content.toString('base64'),
+          content: typeof a.content === 'string' && a.encoding === 'base64'
+            ? a.content
+            : Buffer.from(a.content).toString('base64'),
         })),
       } : {}),
     };
@@ -127,7 +131,10 @@ async function setupWorkers() {
           html,
           attachments: attachments?.map(a => ({
             filename: a.filename,
-            content: a.content,
+            content: typeof a.content === 'string' && a.encoding === 'base64'
+              ? Buffer.from(a.content, 'base64')
+              : a.content,
+            cid: a.cid,
           })) || [],
         });
         console.log(`📧 Email sent via SMTP: ${info.messageId}`);

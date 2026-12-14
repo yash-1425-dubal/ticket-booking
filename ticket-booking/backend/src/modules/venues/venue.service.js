@@ -2,7 +2,17 @@ const prisma = require('../../config/prisma');
 const ApiError = require('../../utils/ApiError');
 const INDIAN_CITIES = require('../../data/indian-cities');
 
+function validateCategoryRows(data, current = {}) {
+  const totalRows = data.totalRows ?? current.totalRows;
+  const premiumRows = data.premiumRows ?? current.premiumRows ?? 3;
+  const standardRows = data.standardRows ?? current.standardRows ?? 3;
+  if (premiumRows + standardRows > totalRows) {
+    throw ApiError.badRequest('Premium and standard row counts cannot exceed total rows');
+  }
+}
+
 async function createVenue(data) {
+  validateCategoryRows(data);
   return prisma.venue.create({ data });
 }
 
@@ -26,7 +36,8 @@ async function getVenueById(id) {
 }
 
 async function updateVenue(id, data) {
-  await getVenueById(id);
+  const current = await getVenueById(id);
+  validateCategoryRows(data, current);
   return prisma.venue.update({ where: { id }, data });
 }
 

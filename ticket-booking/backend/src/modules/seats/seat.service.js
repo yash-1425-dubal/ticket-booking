@@ -18,6 +18,7 @@ function normalizeSeat(seat) {
 }
 
 async function getSeatMap(eventId) {
+  await releaseExpiredHolds(eventId);
   const event = await prisma.event.findUnique({
     where: { id: eventId },
     include: {
@@ -54,6 +55,10 @@ async function holdSeats(eventId, seatIds, userId) {
     throw ApiError.badRequest('No seats specified');
   }
 
+  if (new Set(seatIds).size !== seatIds.length) {
+    throw ApiError.badRequest('Duplicate seats are not allowed');
+  }
+
   if (seatIds.length > 10) {
     throw ApiError.badRequest('Cannot hold more than 10 seats at once');
   }
@@ -65,66 +70,49 @@ async function holdSeats(eventId, seatIds, userId) {
     throw ApiError.tooMany('Please wait, another hold operation is in progress');
   }
 
+  const seatLocks = [];
   try {
-    const heldSeats = [];
-    const now = new Date();
-
-    for (const seatId of seatIds) {
-      // Acquire per-seat lock
+    for (const seatId of [...seatIds].sort()) {
       const seatLockKey = `seat:lock:${eventId}:${seatId}`;
       const seatLockToken = await acquireLock(seatLockKey, 10000);
-      if (!seatLockToken) {
-        // Release any previously held seats - revert DB + Redis + locks
-        for (const hs of heldSeats) {
-          await releaseLock(`seat:lock:${eventId}:${hs.id}`, hs.lockToken);
-          if (redis.isAvailable) {
-            await redis.del(`seat:hold:${hs.id}`);
-          }
-          await prisma.seat.update({
-            where: { id: hs.id },
-            data: { status: 'AVAILABLE', heldBy: null, heldAt: null, version: { increment: 1 } },
-          });
-        }
-        throw ApiError.conflict(`Seat ${seatId} is temporarily locked`);
-      }
-
-      const seat = await prisma.seat.findUnique({ where: { id: seatId } });
-      if (!seat || seat.eventId !== eventId) {
-        await releaseLock(seatLockKey, seatLockToken);
-        throw ApiError.notFound(`Seat ${seatId} not found in this event`);
-      }
-
-      if (seat.status !== 'AVAILABLE') {
-        await releaseLock(seatLockKey, seatLockToken);
-        throw ApiError.conflict(`Seat ${seat.seatNumber} is already ${seat.status.toLowerCase()}`);
-      }
-
-      // Update seat to HELD
-      await prisma.seat.update({
-        where: { id: seatId },
-        data: {
-          status: 'HELD',
-          heldBy: userId,
-          heldAt: now,
-          version: { increment: 1 },
-        },
-      });
-
-      // Set Redis hold key with TTL (NX - only if not already set)
-      if (redis.isAvailable) {
-        await redis.set(`seat:hold:${seatId}`, userId, 'NX', 'PX', HOLD_TTL);
-      }
-
-      heldSeats.push({ ...seat, lockKey: seatLockKey, lockToken: seatLockToken });
+      if (!seatLockToken) throw ApiError.conflict(`Seat ${seatId} is temporarily locked`);
+      seatLocks.push({ key: seatLockKey, token: seatLockToken });
     }
 
-    // Release per-seat locks
-    for (const hs of heldSeats) {
-      await releaseLock(hs.lockKey, hs.lockToken);
-    }
-
-    // Broadcast seat held event
+    const now = new Date();
     const expiresAt = new Date(Date.now() + HOLD_TTL);
+    const heldSeats = await prisma.$transaction(async (tx) => {
+      for (const seatId of seatIds) {
+        const result = await tx.seat.updateMany({
+          where: { id: seatId, eventId, status: 'AVAILABLE' },
+          data: {
+            status: 'HELD',
+            heldBy: userId,
+            heldAt: now,
+            heldUntil: expiresAt,
+            version: { increment: 1 },
+          },
+        });
+        if (result.count !== 1) {
+          const seat = await tx.seat.findFirst({ where: { id: seatId, eventId } });
+          if (!seat) throw ApiError.notFound(`Seat ${seatId} not found in this event`);
+          throw ApiError.conflict(`Seat ${seat.seatNumber} is already ${seat.status.toLowerCase()}`);
+        }
+      }
+
+      return tx.seat.findMany({ where: { id: { in: seatIds }, eventId } });
+    });
+
+    if (redis.isAvailable) {
+      for (const seatId of seatIds) {
+        try {
+          await redis.set(`seat:hold:${seatId}`, userId, 'PX', HOLD_TTL);
+        } catch (error) {
+          console.warn(`Redis hold cache failed for seat ${seatId}:`, error.message);
+        }
+      }
+    }
+
     try {
       const { getSocketServer } = require('../../sockets');
       const io = getSocketServer();
@@ -152,11 +140,14 @@ async function holdSeats(eventId, seatIds, userId) {
     } catch {}
 
     return {
-      heldSeats: heldSeats.map((s) => ({ id: s.id, seatNumber: s.seatNumber, row: s.row, col: s.col, category: s.category, price: s.price })),
+      heldSeats: heldSeats.map((s) => ({ id: s.id, seatNumber: s.seatNumber, row: s.row, col: s.col, category: s.category, price: Number(s.price) })),
       expiresAt,
       ttlMs: HOLD_TTL,
     };
   } finally {
+    for (const lock of seatLocks) {
+      await releaseLock(lock.key, lock.token);
+    }
     await releaseLock(lockKey, lockToken);
   }
 }
@@ -166,29 +157,37 @@ async function releaseSeats(eventId, seatIds, userId) {
     throw ApiError.badRequest('No seats specified');
   }
 
-  const releasedSeats = [];
+  const releasedSeats = await prisma.$transaction(async (tx) => {
+    const seats = [];
+    for (const seatId of seatIds) {
+      const seat = await tx.seat.findFirst({ where: { id: seatId, eventId } });
+      if (!seat) throw ApiError.notFound(`Seat ${seatId} not found`);
+      if (seat.heldBy !== userId) throw ApiError.forbidden('You did not hold this seat');
+      if (seat.status !== 'HELD') throw ApiError.badRequest(`Seat ${seat.seatNumber} is not held`);
 
-  for (const seatId of seatIds) {
-    const seat = await prisma.seat.findUnique({ where: { id: seatId } });
-    if (!seat) throw ApiError.notFound(`Seat ${seatId} not found`);
+      const released = await tx.seat.updateMany({
+        where: { id: seatId, eventId, status: 'HELD', heldBy: userId },
+        data: { status: 'AVAILABLE', heldBy: null, heldAt: null, heldUntil: null, version: { increment: 1 } },
+      });
+      if (released.count !== 1) throw ApiError.conflict(`Seat ${seat.seatNumber} changed before it could be released`);
 
-    if (seat.heldBy !== userId) {
-      throw ApiError.forbidden('You did not hold this seat');
+      await tx.waitlistEntry.updateMany({
+        where: { offeredSeatId: seatId, userId, status: 'PROMOTED' },
+        data: { status: 'CANCELLED' },
+      });
+      seats.push(seat);
     }
+    return seats;
+  });
 
-    if (seat.status !== 'HELD') {
-      throw ApiError.badRequest(`Seat ${seat.seatNumber} is not held`);
+  if (redis.isAvailable) {
+    for (const seat of releasedSeats) {
+      try {
+        await redis.del(`seat:hold:${seat.id}`);
+      } catch (error) {
+        console.warn(`Redis hold cache cleanup failed for seat ${seat.id}:`, error.message);
+      }
     }
-
-    await prisma.seat.update({
-      where: { id: seatId },
-      data: { status: 'AVAILABLE', heldBy: null, heldAt: null, version: { increment: 1 } },
-    });
-
-    if (redis.isAvailable) {
-      await redis.del(`seat:hold:${seatId}`);
-    }
-    releasedSeats.push(seat);
   }
 
   try {
@@ -201,6 +200,11 @@ async function releaseSeats(eventId, seatIds, userId) {
       });
     }
   } catch {}
+
+  const { promoteWaitlist } = require('../waitlist/waitlist.service');
+  for (const seat of releasedSeats) {
+    await promoteWaitlist(eventId, seat.id);
+  }
 
   // Audit log
   try {
@@ -218,37 +222,62 @@ async function releaseSeats(eventId, seatIds, userId) {
   return { releasedSeats: releasedSeats.map((s) => ({ id: s.id, seatNumber: s.seatNumber })) };
 }
 
-async function releaseExpiredHolds() {
-  const expiryTime = new Date(Date.now() - HOLD_TTL);
-
-  // Fetch the expired seat IDs BEFORE updating them
+async function releaseExpiredHolds(eventId) {
+  const now = new Date();
+  const legacyExpiry = new Date(now.getTime() - HOLD_TTL);
+  const expiredWhere = {
+    status: 'HELD',
+    ...(eventId ? { eventId } : {}),
+    OR: [
+      { heldUntil: { lte: now } },
+      { heldUntil: null, heldAt: { lt: legacyExpiry } },
+    ],
+  };
   const expiredSeats = await prisma.seat.findMany({
-    where: {
-      status: 'HELD',
-      heldAt: { lt: expiryTime },
-    },
-    select: { id: true, eventId: true },
+    where: expiredWhere,
+    select: { id: true, eventId: true, heldBy: true },
   });
 
   if (expiredSeats.length === 0) return 0;
 
-  const expiredIds = expiredSeats.map((s) => s.id);
-
-  // Bulk-update expired seats
-  await prisma.seat.updateMany({
-    where: { id: { in: expiredIds } },
-    data: {
-      status: 'AVAILABLE',
-      heldBy: null,
-      heldAt: null,
-      version: { increment: 1 },
-    },
-  });
-
-  // Clear Redis keys and broadcast for each expired seat
+  let releasedCount = 0;
   for (const seat of expiredSeats) {
+    const offer = await prisma.waitlistEntry.findFirst({
+      where: { offeredSeatId: seat.id, status: 'PROMOTED' },
+      select: { userId: true },
+    });
+    if (offer) {
+      const { expireOffer } = require('../waitlist/waitlist.service');
+      if (await expireOffer(seat.eventId, seat.id, offer.userId)) releasedCount += 1;
+      continue;
+    }
+
+    const released = await prisma.seat.updateMany({
+      where: {
+        id: seat.id,
+        status: 'HELD',
+        OR: [
+          { heldUntil: { lte: now } },
+          { heldUntil: null, heldAt: { lt: legacyExpiry } },
+        ],
+      },
+      data: {
+        status: 'AVAILABLE',
+        heldBy: null,
+        heldAt: null,
+        heldUntil: null,
+        version: { increment: 1 },
+      },
+    });
+    if (released.count !== 1) continue;
+    releasedCount += 1;
+
     if (redis.isAvailable) {
-      await redis.del(`seat:hold:${seat.id}`);
+      try {
+        await redis.del(`seat:hold:${seat.id}`);
+      } catch (error) {
+        console.warn(`Redis hold cache cleanup failed for seat ${seat.id}:`, error.message);
+      }
     }
     try {
       const { getSocketServer } = require('../../sockets');
@@ -260,9 +289,12 @@ async function releaseExpiredHolds() {
         });
       }
     } catch {}
+
+    const { promoteWaitlist } = require('../waitlist/waitlist.service');
+    await promoteWaitlist(seat.eventId, seat.id);
   }
 
-  return expiredSeats.length;
+  return releasedCount;
 }
 
 module.exports = { getSeatMap, holdSeats, releaseSeats, releaseExpiredHolds };

@@ -53,6 +53,7 @@ export default function BookingPage() {
   const { id: movieId } = useParams();
   const searchParams = useSearchParams();
   const eventId = searchParams.get('eventId');
+  const offerId = searchParams.get('offerId');
   const router = useRouter();
   const { user } = useAuth();
 
@@ -80,6 +81,37 @@ export default function BookingPage() {
         .finally(() => setLoading(false));
     }
   }, [eventId]);
+
+  useEffect(() => {
+    if (!eventId || !user?.id) return;
+    let active = true;
+    api.get<{ success: boolean; data: any[] }>('/waitlist/my')
+      .then((res) => {
+        if (!active) return;
+        const entry = res.data.find((item) =>
+          item.eventId === eventId
+          && item.status === 'PROMOTED'
+          && item.offer
+          && (!offerId || item.id === offerId)
+        );
+        if (!entry) {
+          if (offerId) setError('This waitlist offer has expired or is no longer available.');
+          return;
+        }
+
+        const seatIds = [entry.offer.seatId];
+        const expiresAt = new Date(entry.offer.expiresAt);
+        setWaitlistPromotion({ eventId, seatIds });
+        setHeldSeats(seatIds);
+        setSelectedSeats(seatIds);
+        setHoldExpiry(expiresAt);
+        setTimeLeft(Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000)));
+      })
+      .catch((err) => {
+        if (active) setError(err.message);
+      });
+    return () => { active = false; };
+  }, [eventId, offerId, user?.id]);
 
   // Real-time socket updates for seat map
   useEffect(() => {
@@ -121,8 +153,20 @@ export default function BookingPage() {
       });
     });
 
-    socket.on('waitlistPromoted', (data: { eventId: string; seatIds: string[]; expiresAt?: string }) => {
+    socket.on('waitlistPromoted', (data: { eventId: string; userId: string; seatIds: string[]; expiresAt?: string }) => {
       if (data.eventId !== eventId) return;
+      setSeatMap((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          rows: prev.rows.map((row) =>
+            row.map((seat) =>
+              data.seatIds.includes(seat.id) ? { ...seat, status: 'HELD' } : seat
+            )
+          ),
+        };
+      });
+      if (data.userId !== user?.id) return;
       setWaitlistPromotion(data);
       setHeldSeats((prev) => [...new Set([...prev, ...data.seatIds])]);
       setSelectedSeats((prev) => {
@@ -165,7 +209,7 @@ export default function BookingPage() {
       socket.emit('leave-event', eventId);
       socket.disconnect();
     };
-  }, [eventId]);
+  }, [eventId, user?.id]);
 
   // Countdown timer for hold
   useEffect(() => {
@@ -304,6 +348,7 @@ export default function BookingPage() {
     .filter((s) => selectedSeats.includes(s.id)) || [];
 
   const totalPrice = selectedSeatDetails.reduce((sum, s) => sum + Number(s.price), 0);
+  const bookingPath = `/movies/${movieId}/book?eventId=${eventId}${offerId ? `&offerId=${encodeURIComponent(offerId)}` : ''}`;
 
   if (!eventId) {
     return <div className="max-w-4xl mx-auto px-4 py-8"><p>No event selected. <Link href="/movies" className="text-primary">Browse movies</Link></p></div>;
@@ -405,7 +450,7 @@ export default function BookingPage() {
 
             <div className="space-y-2">
               {!user ? (
-                <Link href="/login" className="btn-primary block text-center">Login to Book</Link>
+                <Link href={`/login?redirect=${encodeURIComponent(bookingPath)}`} className="btn-primary block text-center">Login to Book</Link>
               ) : heldSeats.length > 0 ? (
                 <>
                   <button onClick={handleBook} disabled={booking} className="btn-primary w-full">

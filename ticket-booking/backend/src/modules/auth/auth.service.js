@@ -28,6 +28,10 @@ function generateRefreshToken(user) {
 }
 
 async function register(input) {
+  if (input.role && !['CUSTOMER', 'ORGANIZER'].includes(input.role)) {
+    throw ApiError.badRequest('Registration role must be CUSTOMER or ORGANIZER');
+  }
+
   const existing = await prisma.user.findUnique({ where: { email: input.email } });
   if (existing) throw ApiError.conflict('Email is already registered');
 

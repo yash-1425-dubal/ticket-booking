@@ -2,17 +2,21 @@
 
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import Link from 'next/link';
 
 interface WaitlistEntry {
   id: string;
   position: number;
   status: string;
   category: string;
+  eventId: string;
   createdAt: string;
   event: {
+    id: string;
     startTime: string;
     movie: { id: string; title: string };
   };
+  offer: { seatId: string; seatNumber: string; expiresAt: string } | null;
 }
 
 export default function WaitlistPage() {
@@ -64,8 +68,16 @@ export default function WaitlistPage() {
                   {entry.event ? new Date(entry.event.startTime).toLocaleDateString() : 'Unknown'} &middot; {entry.category}
                 </p>
                 <p className="text-xs text-gray-500">
-                  Position: <span className="font-medium">{entry.position}</span> &middot; Status: <span className={`font-medium ${entry.status === 'PROMOTED' ? 'text-green-600' : entry.status === 'WAITING' ? 'text-yellow-600' : 'text-red-600'}`}>{entry.status}</span>
+                  Position: <span className="font-medium">{entry.position}</span> &middot; Status: <span className={`font-medium ${entry.status === 'PROMOTED' || entry.status === 'FULFILLED' ? 'text-green-600' : entry.status === 'WAITING' ? 'text-yellow-600' : 'text-red-600'}`}>{entry.status}</span>
                 </p>
+                {entry.offer && (
+                  <Link
+                    className="text-sm text-primary"
+                    href={`/movies/${entry.event.movie.id}/book?eventId=${entry.eventId}&offerId=${entry.id}`}
+                  >
+                    Book {entry.offer.seatNumber} before {new Date(entry.offer.expiresAt).toLocaleTimeString()}
+                  </Link>
+                )}
               </div>
               {entry.status === 'WAITING' && (
                 <button onClick={() => cancelEntry(entry.id)} className="btn-outline text-xs">Cancel</button>

@@ -12,6 +12,8 @@ interface Venue {
   city: string;
   totalRows: number;
   seatsPerRow: number;
+  premiumRows: number;
+  standardRows: number;
   _count?: { movies: number };
 }
 
@@ -36,8 +38,8 @@ export default function AdminVenuesPage() {
   const [showEditForm, setShowEditForm] = useState(false);
   const [editingVenue, setEditingVenue] = useState<Venue | null>(null);
   const [error, setError] = useState('');
-  const [form, setForm] = useState({ name: '', address: '', city: '', totalRows: 10, seatsPerRow: 12 });
-  const [editForm, setEditForm] = useState({ name: '', address: '', city: '', totalRows: 10, seatsPerRow: 12 });
+  const [form, setForm] = useState({ name: '', address: '', city: '', totalRows: 10, seatsPerRow: 12, premiumRows: 3, standardRows: 3 });
+  const [editForm, setEditForm] = useState({ name: '', address: '', city: '', totalRows: 10, seatsPerRow: 12, premiumRows: 3, standardRows: 3 });
 
   useEffect(() => {
     loadVenues();
@@ -60,7 +62,7 @@ export default function AdminVenuesPage() {
     try {
       await api.post('/venues', form);
       setShowForm(false);
-      setForm({ name: '', address: '', city: '', totalRows: 10, seatsPerRow: 12 });
+      setForm({ name: '', address: '', city: '', totalRows: 10, seatsPerRow: 12, premiumRows: 3, standardRows: 3 });
       loadVenues();
     } catch (err: any) {
       setError(err.message);
@@ -75,6 +77,8 @@ export default function AdminVenuesPage() {
       city: venue.city,
       totalRows: venue.totalRows,
       seatsPerRow: venue.seatsPerRow,
+      premiumRows: venue.premiumRows,
+      standardRows: venue.standardRows,
     });
     setShowEditForm(true);
   };
@@ -87,7 +91,7 @@ export default function AdminVenuesPage() {
       await api.patch(`/venues/${editingVenue.id}`, editForm);
       setShowEditForm(false);
       setEditingVenue(null);
-      setEditForm({ name: '', address: '', city: '', totalRows: 10, seatsPerRow: 12 });
+      setEditForm({ name: '', address: '', city: '', totalRows: 10, seatsPerRow: 12, premiumRows: 3, standardRows: 3 });
       loadVenues();
     } catch (err: any) {
       setError(err.message);
@@ -138,6 +142,17 @@ export default function AdminVenuesPage() {
                   <input type="number" min={1} max={50} value={form.seatsPerRow} onChange={(e) => setForm({ ...form, seatsPerRow: +e.target.value })} className="input-field" required />
                 </div>
               </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-xs text-gray-500">Premium rows</label>
+                  <input type="number" min={0} max={form.totalRows} value={form.premiumRows} onChange={(e) => setForm({ ...form, premiumRows: +e.target.value })} className="input-field" required />
+                </div>
+                <div>
+                  <label className="text-xs text-gray-500">Standard rows</label>
+                  <input type="number" min={0} max={form.totalRows - form.premiumRows} value={form.standardRows} onChange={(e) => setForm({ ...form, standardRows: +e.target.value })} className="input-field" required />
+                </div>
+              </div>
+              <p className="text-xs text-gray-500">Remaining rows are Economy.</p>
               <div className="flex gap-2">
                 <button type="submit" className="btn-primary flex-1">Create</button>
                 <button type="button" onClick={() => setShowForm(false)} className="btn-outline flex-1">Cancel</button>
@@ -168,6 +183,17 @@ export default function AdminVenuesPage() {
                   <input type="number" min={1} max={50} value={editForm.seatsPerRow} onChange={(e) => setEditForm({ ...editForm, seatsPerRow: +e.target.value })} className="input-field" required />
                 </div>
               </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-xs text-gray-500">Premium rows</label>
+                  <input type="number" min={0} max={editForm.totalRows} value={editForm.premiumRows} onChange={(e) => setEditForm({ ...editForm, premiumRows: +e.target.value })} className="input-field" required />
+                </div>
+                <div>
+                  <label className="text-xs text-gray-500">Standard rows</label>
+                  <input type="number" min={0} max={editForm.totalRows - editForm.premiumRows} value={editForm.standardRows} onChange={(e) => setEditForm({ ...editForm, standardRows: +e.target.value })} className="input-field" required />
+                </div>
+              </div>
+              <p className="text-xs text-gray-500">Remaining rows are Economy.</p>
               <div className="flex gap-2">
                 <button type="submit" className="btn-primary flex-1">Save Changes</button>
                 <button type="button" onClick={() => { setShowEditForm(false); setEditingVenue(null); }} className="btn-outline flex-1">Cancel</button>
@@ -186,7 +212,7 @@ export default function AdminVenuesPage() {
               <div>
                 <h3 className="font-semibold">{venue.name}</h3>
                 <p className="text-sm text-gray-600">{venue.address}, {venue.city}</p>
-                <p className="text-xs text-gray-400">{venue.totalRows} rows &times; {venue.seatsPerRow} seats &middot; {venue._count?.movies || 0} movies</p>
+                <p className="text-xs text-gray-400">{venue.totalRows} rows &times; {venue.seatsPerRow} seats &middot; Premium {venue.premiumRows}, Standard {venue.standardRows}, Economy {venue.totalRows - venue.premiumRows - venue.standardRows} rows &middot; {venue._count?.movies || 0} movies</p>
               </div>
               <div className="flex gap-2">
                 <button onClick={() => openEditModal(venue)} className="btn-outline text-sm">Edit</button>

@@ -14,6 +14,7 @@ interface DashboardData {
   occupancyRate: number;
   availableSeats: number;
   waitlistCount: number;
+  eventRevenue: { id: string; title: string; venue: string; startTime: string; bookings: number; revenue: number }[];
   events: { id: string; title: string; status: string; category?: string; venue: { name: string }; _count: { events: number }; bookings: number; revenue: number; availableSeats: number; bookedSeats: number }[];
 }
 
@@ -91,6 +92,28 @@ export default function OrganizerDashboardPage() {
           </div>
         </div>
       </div>
+
+      {data.eventRevenue.length > 0 && (
+        <section className="mb-8">
+          <h2 className="text-xl font-semibold mb-4">Bookings and revenue per event</h2>
+          <div className="grid gap-3">
+            {data.eventRevenue.map((event) => (
+              <div key={event.id} className="card flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-semibold">{event.title}</h3>
+                  <p className="text-sm text-gray-600">
+                    {event.venue} &middot; {new Date(event.startTime).toLocaleString()}
+                  </p>
+                </div>
+                <div className="text-right text-sm">
+                  <p>{event.bookings} confirmed bookings</p>
+                  <p className="font-semibold text-green-600">₹{Number(event.revenue).toLocaleString('en-IN')}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {movieItems.length > 0 && (
         <>

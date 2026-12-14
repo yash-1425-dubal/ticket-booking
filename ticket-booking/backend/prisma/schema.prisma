@@ -50,6 +50,7 @@ enum WaitlistStatus {
   PROMOTED
   EXPIRED
   CANCELLED
+  FULFILLED
 }
 
 enum NotificationType {
@@ -90,14 +91,16 @@ model User {
 }
 
 model Venue {
-  id          String   @id @default(uuid())
-  name        String
-  address     String
-  city        String
-  totalRows   Int
-  seatsPerRow Int
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id           String   @id @default(uuid())
+  name         String
+  address      String
+  city         String
+  totalRows    Int
+  seatsPerRow  Int
+  premiumRows  Int      @default(3)
+  standardRows Int      @default(3)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   movies Movie[]
 
@@ -160,6 +163,7 @@ model Seat {
   status     SeatStatus   @default(AVAILABLE)
   heldBy     String?
   heldAt     DateTime?
+  heldUntil  DateTime?
   version    Int          @default(0)
 
   event        Event         @relation(fields: [eventId], references: [id], onDelete: Cascade)
@@ -169,6 +173,7 @@ model Seat {
   @@index([eventId, status])
   @@index([eventId, heldBy])
   @@index([status])
+  @@index([status, heldUntil])
 }
 
 model Booking {
@@ -181,10 +186,10 @@ model Booking {
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
 
-  user          User           @relation(fields: [userId], references: [id])
-  event         Event          @relation(fields: [eventId], references: [id])
-  bookingSeats  BookingSeat[]
-  payment       Payment?
+  user                User                 @relation(fields: [userId], references: [id])
+  event               Event                @relation(fields: [eventId], references: [id])
+  bookingSeats        BookingSeat[]
+  payment             Payment?
   notifications       Notification[]
   emailLogs           EmailLog[]
   ticketVerifications TicketVerification[]
@@ -221,14 +226,16 @@ model Payment {
 }
 
 model WaitlistEntry {
-  id        String         @id @default(uuid())
-  userId    String
-  eventId   String
-  category  SeatCategory
-  position  Int
-  status    WaitlistStatus @default(WAITING)
-  createdAt DateTime       @default(now())
-  updatedAt DateTime       @updatedAt
+  id             String         @id @default(uuid())
+  userId         String
+  eventId        String
+  category       SeatCategory
+  position       Int
+  status         WaitlistStatus @default(WAITING)
+  offeredSeatId  String?
+  offerExpiresAt DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
 
   user  User  @relation(fields: [userId], references: [id])
   event Event @relation(fields: [eventId], references: [id])
@@ -236,18 +243,19 @@ model WaitlistEntry {
   @@unique([userId, eventId, category])
   @@index([eventId, category, status, position])
   @@index([eventId, status])
+  @@index([offeredSeatId, status, offerExpiresAt])
 }
 
 model AuditLog {
-  id          String   @id @default(uuid())
-  userId      String?
-  action      String
-  entityType  String?
-  entityId    String?
-  metadata    Json?
-  ipAddress   String?
-  userAgent   String?
-  createdAt   DateTime @default(now())
+  id         String   @id @default(uuid())
+  userId     String?
+  action     String
+  entityType String?
+  entityId   String?
+  metadata   Json?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
 
   user User? @relation(fields: [userId], references: [id])
 
@@ -258,14 +266,14 @@ model AuditLog {
 }
 
 model EmailLog {
-  id          String   @id @default(uuid())
-  userId      String?
-  to          String
-  subject     String
-  status      String   @default("SENT")
-  error       String?
-  bookingId   String?
-  createdAt   DateTime @default(now())
+  id        String   @id @default(uuid())
+  userId    String?
+  to        String
+  subject   String
+  status    String   @default("SENT")
+  error     String?
+  bookingId String?
+  createdAt DateTime @default(now())
 
   booking Booking? @relation(fields: [bookingId], references: [id])
 
@@ -292,11 +300,11 @@ model UserSession {
 }
 
 model TicketVerification {
-  id          String   @id @default(uuid())
-  bookingId   String
-  verifiedBy  String?
-  status      String   @default("USED")
-  scannedAt   DateTime @default(now())
+  id         String   @id @default(uuid())
+  bookingId  String
+  verifiedBy String?
+  status     String   @default("USED")
+  scannedAt  DateTime @default(now())
 
   booking Booking @relation(fields: [bookingId], references: [id])
 
@@ -305,16 +313,16 @@ model TicketVerification {
 }
 
 model Coupon {
-  id               String   @id @default(uuid())
-  code             String   @unique
+  id               String    @id @default(uuid())
+  code             String    @unique
   discountType     String
-  discountValue    Decimal  @db.Decimal(10, 2)
+  discountValue    Decimal   @db.Decimal(10, 2)
   maxUses          Int?
-  usedCount        Int      @default(0)
-  minBookingAmount Decimal? @db.Decimal(10, 2)
+  usedCount        Int       @default(0)
+  minBookingAmount Decimal?  @db.Decimal(10, 2)
   expiresAt        DateTime?
-  isActive         Boolean  @default(true)
-  createdAt        DateTime @default(now())
+  isActive         Boolean   @default(true)
+  createdAt        DateTime  @default(now())
 
   @@index([code])
 }
@@ -385,7 +393,7 @@ model SystemConfig {
 model ScraperCache {
   id        String   @id @default(uuid())
   city      String
-  type      String   // "movies" | "events"
+  type      String // "movies" | "events"
   data      Json
   createdAt DateTime @default(now())
   expiresAt DateTime

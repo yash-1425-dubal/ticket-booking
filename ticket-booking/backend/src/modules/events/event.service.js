@@ -27,7 +27,11 @@ async function createEvent(data, userId) {
   for (let row = 1; row <= movie.venue.totalRows; row++) {
     for (let col = 1; col <= movie.venue.seatsPerRow; col++) {
       const rowLabel = String.fromCharCode(64 + row);
-      const category = row <= 3 ? 'PREMIUM' : row <= 6 ? 'STANDARD' : 'ECONOMY';
+      const category = row <= movie.venue.premiumRows
+        ? 'PREMIUM'
+        : row <= movie.venue.premiumRows + movie.venue.standardRows
+          ? 'STANDARD'
+          : 'ECONOMY';
       const price = seatPricing[category] || priceDefaults[category];
       seats.push({
         eventId: event.id,

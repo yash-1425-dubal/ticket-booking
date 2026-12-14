@@ -7,7 +7,7 @@ A full-stack ticket booking platform with real-time seat selection, waitlist man
 | Environment | URL |
 |-------------|-----|
 | **Frontend (Vercel)** | [https://ticket-booking-wheat-mu.vercel.app](https://ticket-booking-wheat-mu.vercel.app) |
-| **Backend (Railway)** | Deploy on Railway with backend service root at `ticket-booking/backend` |
+| **Backend (Render)** | [https://ticket-booking-ckvl.onrender.com](https://ticket-booking-ckvl.onrender.com) |
 
 ## Tech Stack
 
@@ -32,35 +32,38 @@ A full-stack ticket booking platform with real-time seat selection, waitlist man
 - **Admin**: Manage users, venues, coupons; view system-wide audit logs and booking data.
 
 ### Interactive Seat Map
-- Visual grid layout with PREMIUM (rows 1-3), STANDARD (rows 4-6), and ECONOMY (rows 7+) categories.
+- Visual grid layout with Premium, Standard, and Economy row bands configurable per venue.
 - Real-time availability with color-coded seat states: available, held (by other), selected, booked.
 - Max 10 seats per hold. Frontend countdown timer from hold expiry.
 
 ### Seat Holding with TTL
 - Seats are held for a configurable period (default 10 minutes) after selection.
-- Redis TTL key (`seat:hold:<seatId>`) for fast expiry checks.
-- BullMQ recurring job (every 30s) and a Node.js `setInterval` fallback scan for DB-level release of expired holds.
+- `heldUntil` is stored in PostgreSQL and is authoritative; Redis expiry keys are only a cache.
+- BullMQ recurring job (every 30s) and a Node.js `setInterval` fallback scan release expired holds conditionally.
 
 ### Concurrency Protection
-- **Distributed locks** via Redis `SET NX PX` -- per-seat, per-user, and per-batch locks serialize concurrent operations across server instances.
-- **Prisma transactions** -- all seat-state mutations run inside `$transaction` with rollback on failure.
-- **Conditional updates** -- `updateMany` with `WHERE status='HELD'` ensures no double-booking.
+- **Database conditional updates** -- a seat can transition from `AVAILABLE` to `HELD` only once, including when Redis is unavailable.
+- **Prisma transactions** -- multi-seat holds and bookings roll back as a batch if any seat fails validation.
+- **Expiry-aware booking** -- a customer can book only seats still held by them and before `heldUntil`.
+- **Redis distributed locks** -- reduce cross-instance contention when Redis is configured; database conditions provide correctness.
 - **Idempotency keys** -- stored in the database with 24-hour expiry; duplicate creation requests return cached responses instead of creating duplicates.
-- **Optimistic locking** -- `version` column on Seat increments on every update; stale writes affect zero rows.
+- `version` increments on seat transitions for change tracking; it is not the concurrency predicate.
 
 ### Waitlist Management
-- FIFO queue per event + seat category.
+- FIFO queue per event + seat category; joining is allowed when no seats in that category remain available.
 - Automatic promotion when seats become available via cancellation or hold expiry.
-- Time-limited offers (default 15 minutes) with delayed BullMQ expiry jobs.
-- Cascading promotion: if an offer expires, the next waiting user is promoted automatically.
+- Each offer stores its seat ID and its own expiry (default 15 minutes), separate from the ordinary seat-hold TTL.
+- Promoted customers can recover their active offer from `/waitlist/my`, including after opening the link from email.
+- Cascading promotion: expiry marks the current entry and attempts to offer the seat to the next waiting user.
 
 ### QR Ticketing
 - HMAC-SHA256 signed QR tokens prevent forgery.
-- Tickets are emailed as QR images and verifiable at the venue via a public endpoint.
+- The signed ticket QR is attached to the confirmation email and verifiable at the venue via a public endpoint.
 - Verification is logged in the `TicketVerification` table for audit.
 
 ### Email Notifications
-- BullMQ-backed background email queue (or direct Resend API fallback when Redis is unavailable).
+- BullMQ-backed background email queue, with direct provider fallback when Redis is unavailable.
+- Providers supported: Resend, Brevo, SMTP, and Ethereal for development.
 - Templates: booking confirmation, cancellation, waitlist promotion, waitlist expiry, password reset, email verification.
 - Ethereal.email fallback for development when no credentials configured.
 
@@ -117,11 +120,10 @@ npm install
 ### 3. Set up environment variables
 
 ```bash
-cd ../backend
-cp .env.example .env
+cp .env.example backend/.env
 ```
 
-Edit `.env` with your database URL, JWT secrets, and email credentials (see reference table below).
+Run from the `ticket-booking/` project directory. Edit `backend/.env` with your database URL, distinct JWT secrets, frontend URL, and email credentials (see reference table below).
 
 ### 4. Start infrastructure (PostgreSQL + Redis)
 
@@ -132,13 +134,15 @@ cd ..
 docker compose up -d postgres redis
 ```
 
-### 5. Run database migrations and seed
+### 5. Run database migrations and optionally seed local demo data
 
 ```bash
 cd backend
 npx prisma migrate dev
 npm run prisma:seed
 ```
+
+Seed only a local development database. The script creates test users and event data with fixed development passwords documented in `backend/prisma/seed.js`. Never seed production; Render runs migrations only and does not create demo users automatically.
 
 ### 6. Start the backend
 
@@ -160,12 +164,9 @@ npm run dev
 
 Frontend starts at http://localhost:3000.
 
-### 8. Start the background worker (optional -- for BullMQ jobs)
+### 8. Background workers
 
-```bash
-cd backend
-npm run worker:bullmq
-```
+The backend server starts BullMQ workers when Redis is available. `npm run worker:bullmq` is available when deploying workers as a separate process.
 
 ## Environment Variables
 
@@ -179,6 +180,7 @@ npm run worker:bullmq
 | `REDIS_URL` | `redis://localhost:6379` | Redis connection string |
 | `RESEND_API_KEY` | (empty) | Resend API key for email (production) |
 | `RESEND_FROM_EMAIL` | (empty) | Verified sender email in Resend |
+| `BREVO_API_KEY` | (empty) | Brevo transactional email API key |
 | `SMTP_HOST` | `smtp.gmail.com` | SMTP server host (fallback) |
 | `SMTP_PORT` | `587` | SMTP server port (fallback) |
 | `SMTP_USER` | (empty) | SMTP authentication username (fallback) |
@@ -250,33 +252,32 @@ frontend/src/app/
 
 ### Seat Hold & TTL Mechanism
 
-1. **User selects seats** → clicks "Hold" → `POST /seats/hold`
-2. **Backend validates**: seats exist, are `AVAILABLE`, not held by others
-3. **Atomic update**: seats → `HELD` + `heldBy=userId` + `heldAt=now()` + `version++`
-4. **Redis key**: `seat:hold:{seatId}` = `{userId, expiresAt}` (TTL: 10 min)
-5. **Response**: `{ heldSeats, expiresAt }` → frontend starts countdown
+1. **User selects seats** → clicks "Hold" → `POST /api/events/:eventId/seats/hold`.
+2. The backend runs a transaction and conditionally updates each seat only if it still has `status=AVAILABLE`.
+3. Each claimed row records `status=HELD`, `heldBy`, `heldAt`, `heldUntil`, and increments `version`.
+4. Redis locks/TTL keys provide coordination and caching when available; the database conditional write remains the correctness guard.
+5. The response includes `{ heldSeats, expiresAt, ttlMs }`, and the frontend starts a countdown.
 
 **Concurrency Prevention**
-- Redis distributed lock: `booking:{eventId}:{userId}` (30s TTL)
-- Optimistic locking: `version` column on Seat -- `UPDATE ... WHERE version = X`
-- Double-check in transaction: `UPDATE seats SET status=BOOKED WHERE status=HELD AND version=X`
+- Database conditional transitions prevent two requests from claiming the same seat, including without Redis.
+- Multi-seat operations run in transactions so a conflict rolls back the full batch.
+- Booking requires each seat to remain held by that customer and not be past `heldUntil`.
+- Redis per-seat locks reduce contention across instances when configured; `version` increments for change tracking only.
 
 **TTL Expiration**
-- Fallback cron (every 30s): releases seats where `heldAt < now() - 10min`
-- Redis key expiry: auto-cleanup if Redis available
-- On expiration: seats → `AVAILABLE`, lock released, frontend alerted via socket
+- BullMQ scheduler (when Redis is available) and a 30-second fallback scan release expired rows.
+- Cleanup uses conditional updates so it cannot overwrite a booking or a refreshed hold.
+- Released seats are broadcast through Socket.IO; an eligible waitlist entry can be promoted.
 
 ### Waitlist Auto-Assignment Flow
 
 **Joining Waitlist**
 ```
-User clicks "Join Waitlist" for category
+Customer requests a category with no AVAILABLE seats
     ↓
 Create WaitlistEntry: status=WAITING, position=MAX(position)+1
     ↓
-Return position to user
-    ↓
-Background: send confirmation email (Resend API)
+Return queue position; notify customer
 ```
 
 **Seat Freed (Cancel or Hold Expiry)**
@@ -285,52 +286,49 @@ Seat becomes AVAILABLE
     ↓
 promoteWaitlist(eventId, seatId) called
     ↓
-Find first WAITING entry for seat.category ORDER BY position ASC
+Find first WAITING entry for seat.category by position and creation time
     ↓
-Update entry: status=PROMOTED
+Transaction: seat → HELD for that user; entry records seat ID and 15-minute expiry
     ↓
-Seat → HELD for that user (15 min offer TTL)
+Notify via Socket.IO, email link with offer ID, and Notification table
     ↓
-Notify via: Socket (waitlistPromoted) + Email (Resend) + Notification table
-    ↓
-Queue job: waitlist:offer-expiry (delay=15min) → expireOffer()
+BullMQ delayed expiry plus database cleanup fallback
 ```
 
 **Offer Expiry**
 ```
-If user doesn't book within 15 min:
+If user doesn't book before the stored offer deadline:
     ↓
-    Seat → AVAILABLE
+    Seat → AVAILABLE with a conditional database update
     ↓
     WaitlistEntry → EXPIRED
     ↓
-    Notify user (email + socket)
+    Notify user; active offers are returned only to their owner
     ↓
-    Promote next in line (recursive)
+    Attempt to promote the next customer
 ```
 
 ### Time-Limited Offer Handling
 
 | Component | Duration | Purpose |
 |-----------|----------|---------|
-| **Seat Hold TTL** | 10 minutes | User selects → holds seats |
-| **Booking Lock** | 30 seconds | Prevents double-booking during payment |
-| **Waitlist Offer TTL** | 15 minutes | Promoted user must book |
+| **Seat Hold TTL** | 10 minutes by default | Customer selection hold |
+| **Waitlist Offer TTL** | 15 minutes by default | Separate hold for a promoted customer |
 | **Access Token** | 15 minutes | JWT expiry, auto-refresh via refresh token |
 | **Refresh Token** | 7 days | Long-lived, rotates on use |
-| **Cleanup Cron** | Every 30s | Fallback for expired holds |
+| **Cleanup Scan** | Every 30s | Database fallback for expired holds and offers |
 
 ## Deployment
 
-### Railway (Backend + PostgreSQL + Redis)
-1. New Project → Add PostgreSQL, Redis
-2. Add Backend service → Root: `ticket-booking/backend`
-3. Variables: `DATABASE_URL`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `FRONTEND_URL`, `REDIS_URL`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL`
-4. Start Command: `node src/config/checkEnv.js && npx prisma migrate deploy && node src/server.js`
+### Render (Backend + PostgreSQL + optional Redis)
+1. Create a PostgreSQL database and optional Redis instance.
+2. Add the backend service with root directory `ticket-booking/backend`.
+3. Set `DATABASE_URL`, distinct secure JWT secrets, `FRONTEND_URL`, optional `REDIS_URL`, and an email-provider configuration.
+4. Use the backend `npm start` command, which validates environment variables and applies Prisma migrations before starting the API.
 
 ### Vercel (Frontend)
 1. Import GitHub repo → Root: `ticket-booking/frontend`
-2. Variables: `NEXT_PUBLIC_API_URL=https://your-railway-url/api`, `NEXT_PUBLIC_WS_URL=https://your-railway-url`
+2. Variables: `NEXT_PUBLIC_API_URL=https://ticket-booking-ckvl.onrender.com/api`, `NEXT_PUBLIC_WS_URL=https://ticket-booking-ckvl.onrender.com`
 3. Deploy
 
 ## Testing Checklist
@@ -381,12 +379,12 @@ ticket-booking/
 | Feature | Status | Notes |
 |---------|--------|-------|
 | JWT Auth (access + refresh) | ✅ | Auto-refresh on 401 |
-| Seat hold with TTL | ✅ | 10 min, Redis + cron fallback |
-| Distributed locking | ✅ | Redis + in-memory fallback |
-| Waitlist with promotion | ✅ | FIFO, 15 min offer window |
-| Instant QR confirmation | ✅ | Returned in booking response |
+| Seat hold with TTL | ✅ | Persisted deadline, 10 min default, scheduler and database fallback |
+| Concurrency protection | ✅ | Conditional database updates; Redis locks are an optimization |
+| Waitlist with promotion | ✅ | Category FIFO, offer-specific deadline and cascading expiry |
+| Signed QR confirmation | ✅ | Returned in response and attached to email |
 | Real-time seat updates | ✅ | Socket.IO |
-| Background email queue | ✅ | BullMQ → Resend API (HTTPS) |
+| Email delivery | ✅ | BullMQ with Resend, Brevo, SMTP, or development fallback |
 | Queue dashboard | ✅ | Bull Board at `/admin/queues` |
 | Idempotent bookings | ✅ | Header-based |
 | Audit logging | ✅ | All critical actions |

@@ -94,6 +94,8 @@ async function createBooking(eventId, seatIds, userId, idempotencyKey) {
   try {
     // Use a Prisma transaction for atomicity
     booking = await prisma.$transaction(async (tx) => {
+      const now = new Date();
+      const legacyExpiry = new Date(now.getTime() - env.SEAT_HOLD_TTL_MINUTES * 60 * 1000);
       // Verify all seats are held by this user and still valid
       const seats = await tx.seat.findMany({
         where: {
@@ -114,6 +116,9 @@ async function createBooking(eventId, seatIds, userId, idempotencyKey) {
         if (seat.heldBy !== userId) {
           throw ApiError.forbidden(`Seat ${seat.seatNumber} was not held by you`);
         }
+        if (seat.heldUntil ? seat.heldUntil <= now : !seat.heldAt || seat.heldAt <= legacyExpiry) {
+          throw ApiError.conflict(`Seat ${seat.seatNumber} hold has expired`);
+        }
       }
 
       // Calculate total
@@ -122,11 +127,21 @@ async function createBooking(eventId, seatIds, userId, idempotencyKey) {
       // Update seats to BOOKED — only if still HELD to prevent double-booking
       for (const seat of seats) {
         const result = await tx.seat.updateMany({
-          where: { id: seat.id, status: 'HELD' },
+          where: {
+            id: seat.id,
+            eventId,
+            status: 'HELD',
+            heldBy: userId,
+            OR: [
+              { heldUntil: { gt: now } },
+              { heldUntil: null, heldAt: { gt: legacyExpiry } },
+            ],
+          },
           data: {
             status: 'BOOKED',
             heldBy: null,
             heldAt: null,
+            heldUntil: null,
             version: { increment: 1 },
           },
         });
@@ -168,6 +183,16 @@ async function createBooking(eventId, seatIds, userId, idempotencyKey) {
           },
           payment: true,
         },
+      });
+
+      await tx.waitlistEntry.updateMany({
+        where: {
+          userId,
+          eventId,
+          offeredSeatId: { in: seatIds },
+          status: 'PROMOTED',
+        },
+        data: { status: 'FULFILLED' },
       });
 
       return newBooking;
@@ -232,15 +257,14 @@ async function createBooking(eventId, seatIds, userId, idempotencyKey) {
       const eventTitle = booking.event?.movie?.title || 'Event';
       const venueName = booking.event?.movie?.venue?.name || '';
 
-      // Generate QR image buffer for email embedding
+      // Generate the same signed ticket QR used by the booking confirmation page.
       let qrAttachments = [];
       let qrImgHtml = '';
       try {
-        const QRCode = require('qrcode');
-        const verifyUrl = `${env.FRONTEND_URL}/ticket/${booking.id}`;
-        const qrBuffer = await QRCode.toBuffer(verifyUrl, { width: 300, margin: 2 });
-        qrAttachments.push({ filename: 'qrcode.png', content: qrBuffer, cid: 'qrcode' });
-        qrImgHtml = `<div style="text-align:center;margin:20px 0"><img src="cid:qrcode" alt="QR Ticket" style="width:200px;height:200px" /><p style="color:#666;font-size:12px;margin-top:4px">Show this QR at the venue for entry</p></div>`;
+        const ticketQr = qrData || await generateQrImage(booking.id);
+        const qrBuffer = Buffer.from(ticketQr.qrImage.split(',')[1], 'base64');
+        qrAttachments.push({ filename: `ticket-${booking.id}.png`, content: qrBuffer, cid: 'qrcode' });
+        qrImgHtml = '<p>Your QR ticket is attached to this email. Show it at the venue for entry.</p>';
       } catch (qrErr) {
         console.error('Failed to generate QR for email:', qrErr?.message);
       }
@@ -386,20 +410,28 @@ async function cancelBooking(bookingId, userId, reason) {
 
     cancelledBooking = await prisma.$transaction(async (tx) => {
       // Update booking status
-      const updated = await tx.booking.update({
-        where: { id: bookingId },
+      const updated = await tx.booking.updateMany({
+        where: { id: bookingId, userId, status: 'CONFIRMED' },
         data: { status: 'CANCELLED' },
       });
+      if (updated.count !== 1) throw ApiError.conflict('Booking changed before cancellation completed');
 
       // Release seats back to available
       for (const bs of booking.bookingSeats) {
-        await tx.seat.update({
-          where: { id: bs.seatId },
-          data: { status: 'AVAILABLE', version: { increment: 1 } },
+        const released = await tx.seat.updateMany({
+          where: { id: bs.seatId, status: 'BOOKED' },
+          data: {
+            status: 'AVAILABLE',
+            heldBy: null,
+            heldAt: null,
+            heldUntil: null,
+            version: { increment: 1 },
+          },
         });
+        if (released.count !== 1) throw ApiError.conflict('A booked seat changed before cancellation completed');
       }
 
-      return updated;
+      return tx.booking.findUnique({ where: { id: bookingId } });
     });
   } finally {
     // Release lock immediately after transaction
